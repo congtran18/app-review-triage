@@ -32,6 +32,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.ruff]
+extend-exclude = ["python_modules"]  # vendored by pywrangler at deploy time, not source
 line-length = 120
 target-version = "py312"
 

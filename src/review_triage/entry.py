@@ -15,7 +15,7 @@ from workers import WorkerEntrypoint, asgi  # provided by the Python Workers run
 
 from review_triage.api import Settings, create_app
 from review_triage.app.pipeline import Deps, Target, run_pipeline
-from review_triage.infra.llm import Complete, gemini_complete, workers_ai_complete
+from review_triage.infra.llm import Complete, ModelConfigError, gemini_complete, workers_ai_complete
 from review_triage.infra.store import D1Store
 
 _LOG = logging.getLogger("review_triage")
@@ -58,13 +58,28 @@ def _complete_for(env: Any) -> Complete:
     return factory(env)
 
 
+def _lazy_complete(env: Any) -> Complete:
+    """Resolves the provider on each call, so a missing key breaks only the routes that call the model.
+
+    Building the app must not fail, because the page and the digest route never call the model."""
+
+    async def complete(messages: list[dict[str, str]], max_tokens: int) -> str:
+        try:
+            provider = _complete_for(env)
+        except ValueError as exc:
+            raise ModelConfigError(str(exc)) from exc
+        return await provider(messages, max_tokens)
+
+    return complete
+
+
 def _app_for(env: Any) -> Any:
     if "app" not in _APP_CACHE:
         _APP_CACHE["app"] = create_app(
             _settings(env),
             store_factory=lambda: D1Store(env.DB),
             fetch=worker_fetch,
-            complete=_complete_for(env),
+            complete=_lazy_complete(env),
         )
     return _APP_CACHE["app"]
 

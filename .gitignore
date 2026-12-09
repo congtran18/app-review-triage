@@ -14,6 +14,7 @@ dist/
 
 # OS / editor
 .DS_Store
+python_modules/  # vendored by pywrangler at deploy time
 *.log
 .coverage
 htmlcov/

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from helpers import run
 
+from review_triage.infra.llm import ModelConfigError
 from review_triage.ingest.rss import FeedError
 
 
@@ -169,3 +170,23 @@ def test_scheduled_run_is_skipped_with_a_logged_reason_when_the_key_is_missing(e
         run(entry.Default(None, make_env()).scheduled(None, make_env(GEMINI_API_KEY=""), None))
     assert calls == []
     assert "GEMINI_API_KEY" in caplog.text
+
+
+def test_the_app_still_builds_when_the_key_is_missing(entry):
+    worker = entry.Default(None, make_env(GEMINI_API_KEY=""))
+    assert run(worker.fetch("REQUEST"))[0] == "handled"
+
+
+def test_the_lazy_model_reports_a_missing_key_as_a_configuration_error(entry):
+    complete = entry._lazy_complete(make_env(GEMINI_API_KEY=""))
+    with pytest.raises(ModelConfigError, match="GEMINI_API_KEY"):
+        run(complete([{"role": "user", "content": "x"}], 1))
+
+
+def test_the_lazy_model_calls_the_configured_provider_when_it_is_ready(entry):
+    class FakeAI:
+        async def run(self, model, inputs):
+            return {"response": "ok"}
+
+    complete = entry._lazy_complete(make_env(LLM_PROVIDER="workers_ai", AI=FakeAI()))
+    assert run(complete([{"role": "user", "content": "x"}], 1)) == "ok"

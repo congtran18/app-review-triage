@@ -2,7 +2,7 @@
 # UNVERIFIED: the Python Workers flags and entry format follow Cloudflare's Python docs.
 # Confirm against https://developers.cloudflare.com/workers/languages/python/ before the first deploy.
 name = "app-review-triage"
-main = "src/review_triage/entry.py"
+main = "src/entry.py"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["python_workers"]
 
@@ -15,7 +15,7 @@ binding = "AI"
 [[d1_databases]]
 binding = "DB"
 database_name = "app-review-triage"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "451bd718-767b-4a10-a0e3-5f359ad22f3f"
 
 [triggers]
 crons = ["0 */6 * * *"]
