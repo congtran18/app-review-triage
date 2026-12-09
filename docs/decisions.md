@@ -181,6 +181,8 @@ Queues option, which keeps the free plan.
   2. The watchdog runs every 6 hours instead of every 3 (ADR-13 item 4 is updated here).
   3. The watchdog adds a data check. It fails when the newest review of an app is older than 48 hours, even when every
      job run is green.
+  4. Classify calls are paused 4 s apart (`classify_interval_s`). The first run after the batch change put 30 calls
+     back to back, and 2 of them ended in HTTP 429 after retries. The log now shows the cause for each failure.
 - **Why (measured on D1, 2026-12-09):**
   - 500 stored reviews cover 2026-12-02 to 2026-12-07. That is about 90 reviews a day, or about 22 per 6-hour run.
   - The batch of 20 was below the inflow. Each run classifies the newest 20 pending reviews, and the rest wait behind
@@ -196,6 +198,9 @@ Queues option, which keeps the free plan.
     or check the billing and quota options in the cost notes.
   - The 48-hour data threshold is tuned to this app. Each low-volume app needs its own value. The allowlist holds one
     app now.
+  - The 4 s pause is a guess at a safe rate, not a measured limit. The per-minute cap of the free tier is not in the
+    public docs. Check it in AI Studio. A run with 30 calls and 4 s pauses takes about 2.5 minutes, well inside the
+    15-minute job limit.
   - The data check counts `updated_at` from the feed. A review that is edited later can move the newest timestamp.
     That is acceptable for an alarm, but it can hide a quiet period for a few hours.
 - **Next Action:** check the next two ingest runs. `classified` should be 30 and `failed` 0. Count the pending reviews

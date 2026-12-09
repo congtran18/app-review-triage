@@ -23,7 +23,13 @@ FEED = [
     review("2", "Please add dark mode.", rating=3),
 ]
 PAGES = [FEED]
-FAST = replace(LIMITS, feed_delay_s=0.0)
+FAST = replace(LIMITS, feed_delay_s=0.0, classify_interval_s=0.0)
+
+
+@pytest.fixture(autouse=True)
+def no_pauses(monkeypatch):
+    # main() builds its limits from the environment, so patch the module-level defaults it reads.
+    monkeypatch.setattr("review_triage.api.LIMITS", FAST)
 
 
 def full_env(**overrides):

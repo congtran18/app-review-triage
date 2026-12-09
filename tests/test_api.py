@@ -16,7 +16,7 @@ from review_triage.infra.store import MemoryStore
 
 
 def _client(store_factory=MemoryStore, token="tok", apps="389801252:us"):
-    settings = Settings(apps=parse_apps(apps), run_token=token)
+    settings = Settings(apps=parse_apps(apps), run_token=token, limits=replace(LIMITS, classify_interval_s=0.0))
     app = create_app(settings, store_factory=store_factory, fetch=paged_fetch([]), complete=StubModel())
     return TestClient(app)
 
@@ -147,7 +147,9 @@ def test_csp_hashes_match_the_inline_script_and_style_in_the_served_page():
 
 
 def test_model_outage_during_a_run_answers_503_without_details():
-    settings = Settings(apps=parse_apps("389801252:us"), run_token="tok")
+    settings = Settings(
+        apps=parse_apps("389801252:us"), run_token="tok", limits=replace(LIMITS, classify_interval_s=0.0)
+    )
     feed = [
         [review("1", "Crashes every time I open the camera."), review("2", "Login loop."), review("3", "Dark mode?")]
     ]

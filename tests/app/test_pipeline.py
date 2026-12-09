@@ -19,7 +19,9 @@ FEED = [
     review("4", "Love it, great design.", rating=5),
 ]
 PAGES = [FEED[:2], FEED[2:]]  # page size 2, newest first
-LIMITS_TEST = replace(LIMITS, digest_min_reviews=3, feed_delay_s=0.0)  # no pacing sleep in unit tests
+LIMITS_TEST = replace(
+    LIMITS, digest_min_reviews=3, feed_delay_s=0.0, classify_interval_s=0.0
+)  # no pauses in unit tests
 
 
 def pipeline(store, pages=PAGES, model=None, visits=None):
@@ -223,3 +225,15 @@ def test_a_transient_classify_error_is_logged_with_its_cause(caplog):
     caplog.set_level(logging.WARNING, logger="review_triage")
     pipeline(MemoryStore(), model=StubModel(transport_failures=1))
     assert "classify call failed, review left pending: upstream timeout" in caplog.text
+
+
+def test_classify_calls_are_paused_between_reviews_not_before_the_first():
+    pauses: list[float] = []
+
+    async def record(seconds):
+        pauses.append(seconds)
+
+    deps = Deps(store=MemoryStore(), fetch=paged_fetch(PAGES), complete=StubModel(), sleep=record)
+    run(run_pipeline(Target(APP, "us"), deps, replace(LIMITS_TEST, classify_interval_s=2.5), now=lambda: "T1"))
+    # Four reviews are classified, so three pauses sit between them.
+    assert pauses.count(2.5) == 3

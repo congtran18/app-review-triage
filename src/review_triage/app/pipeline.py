@@ -5,9 +5,10 @@ network. A run is written to the run log as 'running' before any work starts, th
 A run the platform kills (for example at the CPU limit) cannot reach the error branch, so it stays 'running'.
 That leftover row is the signal."""
 
+import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -41,6 +42,8 @@ class Deps:
     store: ReviewStore
     fetch: Fetch
     complete: Complete
+    # Injected so tests can record the pauses without waiting.
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
 
 def _utc_now() -> str:
@@ -97,7 +100,10 @@ async def _classify_batch(target: Target, deps: Deps, limits: Limits) -> dict[st
     batch = await deps.store.unclassified(target.app_id, target.country, limits.classify_batch)
     updates: list[dict[str, Any]] = []
     transient = 0
-    for review in batch:
+    for index, review in enumerate(batch):
+        if index:
+            # A burst of calls hits the per-minute cap, and the cap answers 429 that short retries cannot outlast.
+            await deps.sleep(limits.classify_interval_s)
         value = await _classify_one(review, deps, limits)
         if value is None:
             transient += 1
