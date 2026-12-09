@@ -26,10 +26,10 @@ src/review_triage/
   api.py             FastAPI routes, auth, error shape
   entry.py           Cloudflare Python Worker entry point
   runner.py          scheduled ingest entry point, run by GitHub Actions
-  watchdog.py        freshness check for the ingest, run by GitHub Actions every 3 hours
+  watchdog.py        freshness check for the ingest, run by GitHub Actions every 6 hours
   web/page.py        the single HTML page
 migrations/          D1 schema as numbered migrations, applied in order
-.github/workflows/  ci.yml (checks on every push), ingest.yml (every 6 hours), watchdog.yml (every 3 hours)
+.github/workflows/  ci.yml (checks on every push), ingest.yml (every 6 hours), watchdog.yml (every 6 hours)
 tests/               pytest, mirrors the layout above, plus contract tests that run one check set on MemoryStore and on SQLite
 scripts/smoke_rss.py live check against the real feed
 ```
@@ -40,7 +40,7 @@ scripts/smoke_rss.py live check against the real feed
 - **CPU.** The free plan allows 10 ms of CPU per invocation. The Worker has no cron now (ADR-12), so the limit applies to page, digest, and manual run requests. The scheduled ingest runs on GitHub Actions. ADR-2 keeps the measurements of the old Worker cron: 15–21 ms on CPython, so it would probably have hit the Free limit.
 - **Free-tier data use.** Google's terms say unpaid services may use prompts and responses to improve products, and human reviewers may read them. Review text is public, but do not send anything private through a free key. Whether a key on a billed project is covered by the paid-tier rule is not settled in the terms read so far. Check the current terms before relying on it.
 - **Untrusted input.** Review text reaches the model. The prompts say so, and the verifier checks quotes, titles, and categories. That reduces prompt-injection risk. It does not remove it, so a theme title is a model's wording and not a fact.
-- **Schedule.** GitHub runs the ingest every 6 hours. GitHub can delay or drop runs, and it disables schedules on a public repository after 60 days with no activity. The watchdog reports a gap longer than 14 hours as a failed run (ADR-13). It does not make the missing run happen.
+- **Schedule.** GitHub runs the ingest every 6 hours. GitHub can delay or drop runs, and it disables schedules on a public repository after 60 days with no activity. The watchdog reports a gap longer than 14 hours in ingest runs, or a feed with no review newer than 48 hours, as a failed run (ADR-13, ADR-14). It does not make the missing run happen.
 - **Verbatim is not accurate.** A quote can be exact and still be one review out of a hundred. The digest does not yet require a minimum number of reviews per theme.
 
 ## Run the tests (no network, no account)
@@ -104,7 +104,7 @@ gh run watch
 
 The `APPS`, `CLASSIFY_BATCH`, and `GEMINI_MODEL` values live in `wrangler.toml` and `.github/workflows/ingest.yml`, and `APPS` also lives in `.github/workflows/watchdog.yml`. Change them in every place. `tests/test_config_sync.py` fails the build if they differ.
 
-The watchdog uses the same two secrets and the same variables. It runs every 3 hours on its own. Its first run is `gh workflow run watchdog.yml`.
+The watchdog uses the same two secrets and the same variables. It runs every 6 hours on its own. Its first run is `gh workflow run watchdog.yml`.
 
 ### 3. Check
 
@@ -124,7 +124,7 @@ On the Workers AI path (`LLM_PROVIDER=workers_ai`), a 503 `model unavailable` us
 - **Pydantic on Pyodide.** Pydantic comes in through FastAPI (not pinned directly), and it includes compiled code. Confirm that the pinned version loads in the Python Workers runtime. If it does not, run the same app on a VPS with uvicorn.
 - **Model.** The default provider is Gemini through the Interactions API, with the key in the `GEMINI_API_KEY` secret. The model is `gemini-3.5-flash-lite`. On 9 live reviews on 2026-12-09 it returned valid JSON for 9 of 9, with a 0.8 s mean. Two larger models did not return usable output in the same run (ADR-10). Accuracy per category is not measured yet. Hand-label a sample before trusting a category. `LLM_PROVIDER=workers_ai` switches to Workers AI with no key.
 - **Accuracy.** No labeled set exists yet. Hand-label about 200 reviews and report precision and recall per category before claiming any accuracy number.
-- **Limits.** Workers Free allows 10 ms of CPU per invocation (see Known limits). Gemini free-tier quotas per model are not in Google's public docs, so read them in AI Studio. At the current settings one app makes about 84 model requests a day. Each run is capped by `classify_batch` and `digest_max_reviews`.
+- **Limits.** Workers Free allows 10 ms of CPU per invocation (see Known limits). Gemini free-tier quotas per model are not in Google's public docs, so read them in AI Studio. At the current settings one app makes about 125 model requests a day (batch 30, ADR-14). Each run is capped by `classify_batch` and `digest_max_reviews`.
 - **Apple feed.** Checked live on 2026-12-08 for app 389801252 (US): `scripts/smoke_rss.py` fetched 500 reviews across 10 pages and the verifier kept 2 quotes and dropped 1 paraphrase. On 2026-12-09 the Worker got HTTP 403 and a GitHub runner got HTTP 200 for the same URL (ADR-11). The feed is public but not a documented API, so it can change without notice.
 - **Not legal, medical, or financial advice.** It summarizes public reviews only.
 

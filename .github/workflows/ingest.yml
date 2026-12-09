@@ -23,7 +23,7 @@ jobs:
     env:
       # Must match wrangler.toml. tests/test_config_sync.py fails if they drift.
       APPS: "389801252:us"
-      CLASSIFY_BATCH: "20"
+      CLASSIFY_BATCH: "30"
       GEMINI_MODEL: gemini-3.5-flash-lite
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

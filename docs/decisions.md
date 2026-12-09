@@ -153,7 +153,7 @@ Queues option, which keeps the free plan.
      digest ran only when something new was stored, so a failure on a quiet day stayed missing until new reviews came.
   3. A digest model failure logs the adapter's message, such as `gemini returned HTTP 503 after retries`. The run
      summary still stores only the error type name.
-  4. A watchdog workflow (`watchdog.yml`, every 3 hours) runs `review_triage.watchdog`. It fails when an allowlisted
+  4. A watchdog workflow (`watchdog.yml`, every 3 hours at first, now every 6 hours, see ADR-14) runs `review_triage.watchdog`. It fails when an allowlisted
      app has no successful run in the last 14 hours, or has never had one. GitHub emails the repository owner when a
      workflow run fails.
 - **Why:** run 48218373089 stored 500 reviews and classified 19, but skipped the digest with `RuntimeError`. Replaying
@@ -165,7 +165,7 @@ Queues option, which keeps the free plan.
   - A public repository disables scheduled workflows after 60 days with no repository activity ([GitHub docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)).
     That stops both workflows, the watchdog included, so nothing reports the stop. Re-enable them in the Actions tab.
   - Apple may refuse GitHub runners at any time. The watchdog then reports a gap after 14 hours.
-  - Gemini quota is not verified. The schedule makes about 84 classify calls a day, plus digest calls and any retries.
+  - Gemini quota is not verified. The schedule makes about 120 classify calls a day with a batch of 20 (about 125 with the batch of 30 from ADR-14), plus digest calls and any retries.
     Check the quota in AI Studio.
   - The Cloudflare token expires after the period chosen when it was created (1 year in the setup). Rotate it before then.
 - **Options considered:** a watchdog step inside the ingest job (rejected: when GitHub drops the schedule, the ingest job
@@ -173,6 +173,33 @@ Queues option, which keeps the free plan.
   for up to 24 hours).
 - **Next Action:** if the watchdog fails, open its log, check that the ingest workflow is enabled, and check the last
   `runs` rows. Rotate the Gemini key and the Cloudflare token as planned.
+
+## ADR-14: batch size, watchdog cadence and a data check, from measured volume
+
+- **Decision (2026-12-09):**
+  1. `CLASSIFY_BATCH` goes from 20 to 30 in `wrangler.toml` and `ingest.yml`.
+  2. The watchdog runs every 6 hours instead of every 3 (ADR-13 item 4 is updated here).
+  3. The watchdog adds a data check. It fails when the newest review of an app is older than 48 hours, even when every
+     job run is green.
+- **Why (measured on D1, 2026-12-09):**
+  - 500 stored reviews cover 2026-12-02 to 2026-12-07. That is about 90 reviews a day, or about 22 per 6-hour run.
+  - The batch of 20 was below the inflow. Each run classifies the newest 20 pending reviews, and the rest wait behind
+    an older backlog that the batch never reaches while the inflow stays above 20. The count was 461 pending of 500.
+  - A batch of 30 drains the backlog at about 7.5 reviews per run, or about 30 a day. The backlog clears in about 15
+    days. Calls to Gemini come to about 4 x 30 classify calls plus one digest call per run, about 125 a day.
+  - Three-hourly runs of a check with a 14-hour threshold made 8 runs a day for no gain. Six-hourly keeps the worst
+    detection at about 20 hours.
+  - The job check cannot see a silent feed. The newest review was 34 hours old when measured, and a green job would
+    have hidden that.
+- **Risks and trade-offs:**
+  - Gemini quota is not verified. If 429 errors appear in the logs, return the batch to 20 and accept a larger backlog,
+    or check the billing and quota options in the cost notes.
+  - The 48-hour data threshold is tuned to this app. Each low-volume app needs its own value. The allowlist holds one
+    app now.
+  - The data check counts `updated_at` from the feed. A review that is edited later can move the newest timestamp.
+    That is acceptable for an alarm, but it can hide a quiet period for a few hours.
+- **Next Action:** check the next two ingest runs. `classified` should be 30 and `failed` 0. Count the pending reviews
+  again in D1 to confirm the backlog falls. Watch for 429 in the logs.
 
 ## Open items that need a decision, not code
 

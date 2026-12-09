@@ -26,7 +26,7 @@ APPS = "389801252:us"
 # Llama 3.1 8B instruct is on the May 30, 2026 deprecation list. Llama 3.2 3B is not on that list.
 # Neither the catalog nor the pricing page confirms it is live, so the first run must confirm it.
 AI_MODEL = "@cf/meta/llama-3.2-3b-instruct"
-CLASSIFY_BATCH = "20"
+CLASSIFY_BATCH = "30"  # about 90 new reviews a day, ~22 per 6-hour run. 20 left a backlog that grew (ADR-14).
 # "gemini" (key in the GEMINI_API_KEY secret) or "workers_ai" (AI binding, no key).
 LLM_PROVIDER = "gemini"
 # Model id from Google's models page (gemini-3.5-flash-lite is marked Stable there as of 2026-12-09).
