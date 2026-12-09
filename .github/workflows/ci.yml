@@ -2,6 +2,7 @@ name: ci
 
 on:
   push:
+    branches: [main]  # a PR branch runs through pull_request, so a push to it would run the checks twice
   pull_request:
 
 permissions:

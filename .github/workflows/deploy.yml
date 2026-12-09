@@ -24,15 +24,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Stop if main has moved on
+        # CI runs for older commits can finish after newer ones. Deploy only the commit at the tip of main, so an
+        # old run cannot put an older Worker back in place.
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          tip=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          if [ "$tip" = "$HEAD_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "main is at $tip, not $HEAD_SHA. Skipping this older deploy."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.tip.outputs.current == 'true'
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.tip.outputs.current == 'true'
         with:
           version: "0.13.9"
           enable-cache: true
       - name: Deploy the Worker
+        if: steps.tip.outputs.current == 'true'
         # Pinned to the version used for manual deploys. Node on the runner must satisfy Wrangler (unverified here).
         run: uvx --from workers-py==1.17.10 pywrangler deploy
         env:

@@ -5,9 +5,9 @@ Dependencies are passed in, so the same app runs under uvicorn locally and under
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, Header, Query
+from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -63,8 +63,42 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="App Review Triage", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(GuardMiddleware)
+    _register_exception_handlers(app)
     _register_routes(app, settings, store_factory, fetch, complete)
     return app
+
+
+class AppNotAllowedError(Exception):
+    """A request named an app that is not in the APPS allowlist."""
+
+
+async def _not_allowed(_request: Request, _exc: AppNotAllowedError) -> JSONResponse:
+    return JSONResponse({"error": "app is not in the allowlist"}, status_code=403)
+
+
+async def _feed_unavailable(_request: Request, exc: FeedError) -> JSONResponse:
+    # The upstream feed failed. That is a gateway problem, not a server bug, so say so.
+    # The message holds the page, status and app id only, never the response body.
+    _LOG.error("review feed unavailable: %s", exc)
+    return JSONResponse({"error": "review feed unavailable"}, status_code=502)
+
+
+async def _model_unavailable(_request: Request, _exc: ModelUnavailableError) -> JSONResponse:
+    return JSONResponse({"error": "model unavailable"}, status_code=503)
+
+
+async def _model_config(_request: Request, _exc: ModelConfigError) -> JSONResponse:
+    return JSONResponse({"error": "model configuration error"}, status_code=500)
+
+
+def _register_exception_handlers(app: FastAPI) -> None:
+    # One place maps domain errors to HTTP answers. Routes raise; they do not build error responses.
+    # Starlette types a handler as taking Exception. Each handler here only ever receives its own class,
+    # so the narrower parameter is safe.
+    app.add_exception_handler(AppNotAllowedError, _not_allowed)  # type: ignore[arg-type]
+    app.add_exception_handler(FeedError, _feed_unavailable)  # type: ignore[arg-type]
+    app.add_exception_handler(ModelUnavailableError, _model_unavailable)  # type: ignore[arg-type]
+    app.add_exception_handler(ModelConfigError, _model_config)  # type: ignore[arg-type]
 
 
 class GuardMiddleware:
@@ -111,44 +145,31 @@ def _register_routes(
     fetch: Fetch,
     complete: Callable[..., Any],
 ) -> None:
-    def _check_app(app_id: str, country: str) -> JSONResponse | None:
+    def _require_allowed(app_id: str, country: str) -> None:
         if not is_allowed(settings.apps, app_id, country):
-            return JSONResponse({"error": "app is not in the allowlist"}, status_code=403)
-        return None
+            raise AppNotAllowedError(app_id)
 
     @app.get("/", response_class=HTMLResponse)
     async def index() -> str:
         return PAGE
 
     @app.get("/api/digest")
-    async def latest_digest(app: str = Query(""), country: str = Query("us")) -> JSONResponse:
-        refused = _check_app(app, country)
-        if refused:
-            return refused
-        digest = await store_factory().latest_digest(app, country)
+    async def latest_digest(
+        app_id: Annotated[str, Query(alias="app")] = "",
+        country: Annotated[str, Query()] = "us",
+    ) -> JSONResponse:
+        _require_allowed(app_id, country)
+        digest = await store_factory().latest_digest(app_id, country)
         return JSONResponse({"digest": digest}, headers={"Cache-Control": "public, max-age=300"})
 
     @app.post("/api/run")
     async def run(
-        app: str = Query(""),
-        country: str = Query("us"),
-        authorization: str | None = Header(None),
+        app_id: Annotated[str, Query(alias="app")] = "",
+        country: Annotated[str, Query()] = "us",
+        authorization: Annotated[str | None, Header()] = None,
     ) -> JSONResponse:
         if not is_authorized(authorization, settings.run_token):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        refused = _check_app(app, country)
-        if refused:
-            return refused
+        _require_allowed(app_id, country)
         deps = Deps(store=store_factory(), fetch=fetch, complete=complete)
-        try:
-            result = await run_pipeline(Target(app, country), deps, settings.limits)
-        except FeedError as exc:
-            # The upstream feed failed. That is a gateway problem, not a server bug, so say so.
-            # The message holds the page, status and app id only, never the response body.
-            _LOG.error("review feed unavailable: %s", exc)
-            return JSONResponse({"error": "review feed unavailable"}, status_code=502)
-        except ModelUnavailableError:
-            return JSONResponse({"error": "model unavailable"}, status_code=503)
-        except ModelConfigError:
-            return JSONResponse({"error": "model configuration error"}, status_code=500)
-        return JSONResponse(result)
+        return JSONResponse(await run_pipeline(Target(app_id, country), deps, settings.limits))
