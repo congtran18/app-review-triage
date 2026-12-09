@@ -6,8 +6,8 @@ binding (prepare, bind, all, first, run, batch), so D1Store runs unchanged on ei
 
 Documented on 2026-12-09 (Query D1 Database): `batch` runs several statements in one request, and each result comes
 back in order. The reference types `params` as strings. This code sends numbers and null as JSON values, which the
-docs do not show. UNVERIFIED on the live API until the first scheduled run. A rejected parameter fails the run with
-its error code, and nothing is written."""
+docs do not show. Checked live on 2026-12-09: manual ingest runs wrote reviews, runs and digests through this path
+(run 48221044791). A rejected parameter would fail the run with its error code, and nothing is written."""
 
 import asyncio
 import json
