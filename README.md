@@ -219,10 +219,6 @@ GitHub disables scheduled workflows on a public repo after 60 days with no repos
 - **Apple feed.** Checked live on 2026-12-08 for app 389801252 (US): `scripts/smoke_rss.py` fetched 500 reviews across 10 pages and the verifier kept 2 quotes and dropped 1 paraphrase. On 2026-12-09 the Worker got HTTP 403 and a GitHub runner got HTTP 200 for the same URL (ADR-11). The feed is public but not a documented API, so it can change without notice.
 - **Not legal, medical, or financial advice.** It summarizes public reviews only.
 
-## Contributors
-
-The history on `main` has no AI attribution trailer. It was rewritten on 2026-12-09, and the commit SHAs before that date no longer exist on `main` (ADR-16). Commits made with an AI assistant may carry a `Co-Authored-By` trailer, and GitHub then lists that assistant as a contributor. Keep that in mind before adding one.
-
 ## License
 
 MIT. See [LICENSE](LICENSE).
