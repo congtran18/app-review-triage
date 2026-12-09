@@ -7,8 +7,9 @@ from collections.abc import Callable
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.datastructures import MutableHeaders
+from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .app.apps import is_allowed
@@ -87,9 +88,14 @@ def _register_routes(app: FastAPI, settings: Settings, store_factory: Callable[[
         if not is_allowed(settings.apps, app_id, country):
             raise AppNotAllowedError(app_id)
 
-    @app.get("/", response_class=HTMLResponse)
-    async def index() -> str:
-        return PAGE
+    @app.get("/")
+    async def index(app_id: Annotated[str, Query(alias="app")] = "") -> Response:
+        # The page shows one app, named in the URL. A bare visit goes to the first allowlisted app instead of
+        # showing the 403 that an empty app id would get.
+        if app_id or not settings.apps:
+            return HTMLResponse(PAGE)
+        first = settings.apps[0]
+        return RedirectResponse(f"/?app={first.app_id}&country={first.country}", status_code=302)
 
     @app.get("/api/digest")
     async def latest_digest(

@@ -19,9 +19,21 @@ def _client(store_factory=MemoryStore, apps="389801252:us"):
 
 
 def test_index_serves_the_html_page():
-    res = _client().get("/")
+    res = _client().get("/", params={"app": "389801252"})
     assert res.status_code == 200
     assert "text/html" in res.headers["content-type"]
+    assert "App Review Triage" in res.text
+
+
+def test_a_bare_index_redirects_to_the_first_allowlisted_app():
+    res = _client(apps="389801252:us,123456789:gb").get("/", follow_redirects=False)
+    assert res.status_code == 302
+    assert res.headers["location"] == "/?app=389801252&country=us"
+
+
+def test_a_bare_index_with_an_empty_allowlist_serves_the_page_without_redirect():
+    res = _client(apps="").get("/", follow_redirects=False)
+    assert res.status_code == 200
     assert "App Review Triage" in res.text
 
 
@@ -66,7 +78,7 @@ def test_unexpected_exception_becomes_a_generic_500_without_details():
 
 
 def test_every_response_carries_the_security_headers():
-    res = _client().get("/")
+    res = _client().get("/", follow_redirects=False)
     assert res.headers["x-content-type-options"] == "nosniff"
     assert res.headers["x-frame-options"] == "DENY"
     assert res.headers["referrer-policy"] == "no-referrer"
@@ -80,8 +92,8 @@ def test_the_digest_response_allows_a_short_shared_cache():
 
 def test_csp_hashes_match_the_inline_script_and_style_in_the_served_page():
     client = _client()
-    html = client.get("/").text
-    csp = client.get("/").headers["content-security-policy"]
+    html = client.get("/", params={"app": "389801252"}).text
+    csp = client.get("/", params={"app": "389801252"}).headers["content-security-policy"]
     assert "unsafe-inline" not in csp
     for block in (html.split("<script>")[1].split("</script>")[0], html.split("<style>")[1].split("</style>")[0]):
         digest = base64.b64encode(hashlib.sha256(block.encode("utf-8")).digest()).decode("ascii")
