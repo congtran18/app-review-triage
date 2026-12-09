@@ -64,7 +64,7 @@ This fetches the real feed and runs the full pipeline on the live reviews. The m
 
 Two parts share one D1 database. The Worker serves the page and the digest. GitHub Actions runs the ingest every 6 hours (ADR-12).
 
-Status on 2026-12-09: the Worker is deployed, D1 is migrated, and the digest route answers. The ingest job is in the repo but has no secrets yet, so it has not run.
+Status on 2026-12-09: the Worker is deployed, D1 is migrated, and the digest route answers. The ingest variables and the Gemini secret are set. A test run (run 48216084660) installed the locked environment and stopped on the missing `CF_API_TOKEN`, so the job has not written to D1 yet.
 
 ### 1. Worker
 
@@ -116,7 +116,7 @@ On the Workers AI path (`LLM_PROVIDER=workers_ai`), a 503 `model unavailable` us
 
 - **Migrations.** `wrangler d1 migrations apply` is the documented Wrangler flow. Confirm the command and its `--remote` flag on the first deploy. The SQL itself runs on SQLite in the contract tests, which is a stand-in for D1.
 - **Cloudflare deploy.** The Worker is deployed. The digest route reads D1 through the binding and returns `null` before the first run. Not yet verified on the platform: the write path through the binding, the Gemini call from the Worker, and `POST /api/run`. The tests for `entry.py`, `D1Store`, and `workers_ai_complete` use stubs and fakes, so they prove the wiring and the error handling, not the live binding.
-- **Ingest on GitHub Actions.** Not run yet. Unverified until the first run: the REST parameter types (ADR-12), the Actions secrets and variables, and whether Apple keeps answering GitHub runners. GitHub can delay or drop scheduled runs, and it disables schedules on a public repo after 60 days with no activity.
+- **Ingest on GitHub Actions.** The runner install and the entry point are verified (run 48216084660). Unverified until a run gets past `CF_API_TOKEN`: the D1 write path, the REST parameter types (ADR-12), and whether Apple keeps answering GitHub runners. GitHub can delay or drop scheduled runs, and it disables schedules on a public repo after 60 days with no activity.
 - **Pydantic on Pyodide.** Pydantic comes in through FastAPI (not pinned directly), and it includes compiled code. Confirm that the pinned version loads in the Python Workers runtime. If it does not, run the same app on a VPS with uvicorn.
 - **Model.** The default provider is Gemini through the Interactions API, with the key in the `GEMINI_API_KEY` secret. The model is `gemini-3.5-flash-lite`. On 9 live reviews on 2026-12-09 it returned valid JSON for 9 of 9, with a 0.8 s mean. Two larger models did not return usable output in the same run (ADR-10). Accuracy per category is not measured yet. Hand-label a sample before trusting a category. `LLM_PROVIDER=workers_ai` switches to Workers AI with no key.
 - **Accuracy.** No labeled set exists yet. Hand-label about 200 reviews and report precision and recall per category before claiming any accuracy number.
