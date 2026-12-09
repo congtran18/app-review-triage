@@ -138,7 +138,8 @@ async def _build_digest(
     created_at: str,
     has_news: bool,
 ) -> dict[str, Any]:
-    if not has_news:
+    # A digest that failed earlier must not wait for new reviews. Rebuild whenever none exists yet.
+    if not has_news and await deps.store.latest_digest(target.app_id, target.country) is not None:
         return _skip("nothing new since the last digest")
     actionable = await _select_actionable(target, deps, limits)
     if len(actionable) < limits.digest_min_reviews:
@@ -150,6 +151,7 @@ async def _build_digest(
             limits.digest_max_tokens,
         )
     except Exception as exc:
+        _LOG.warning("digest model call failed for app %s: %s", target.app_id, exc)
         return _skip(f"model error: {type(exc).__name__}")
     parsed = parse_digest(raw)
     if not parsed.ok:

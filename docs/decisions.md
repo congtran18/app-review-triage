@@ -98,7 +98,7 @@ Queues option, which keeps the free plan.
 
 ## ADR-10: provider errors are retried only when a retry can help
 
-- **Decision:** 429 and 5xx are retried twice with 1 s and 2 s backoff, then raised as a retryable error. Other
+- **Decision:** 429 and 5xx are retried three times with 2 s, 4 s and 8 s backoff, then raised as a retryable error. The first version used two retries and 1 s and 2 s; ADR-13 changed it. Other
   non-200 statuses raise `ModelConfigError`, which stops the run at once. A missing key skips the scheduled run
   with a logged reason. Providers are registered in a table in `entry.py`.
 - **Why:** a bad key or an unknown model id never fixes itself. Retrying it wastes the run and hides the cause.
@@ -144,6 +144,35 @@ Queues option, which keeps the free plan.
   - The API token can write to D1. Scope it to the one account, with D1 Write only, and keep it only in Actions secrets.
   - The Gemini key is now in an Actions secret as well as the Worker secret. A rotation needs both.
 - **Next Action:** create the scoped API token, set the secrets and variables listed in the README, then run `gh workflow run ingest.yml` and check the run and the `runs` table.
+
+## ADR-13: retries, digest recovery, and a watchdog for the schedule
+
+- **Decision (2026-12-09):**
+  1. Gemini 429 and 5xx responses get three retries, waiting 2 s, 4 s and 8 s. One call can wait about 14 s in total.
+  2. A digest that failed or was rejected is rebuilt on the next run, even when no new review arrived. Before, the
+     digest ran only when something new was stored, so a failure on a quiet day stayed missing until new reviews came.
+  3. A digest model failure logs the adapter's message, such as `gemini returned HTTP 503 after retries`. The run
+     summary still stores only the error type name.
+  4. A watchdog workflow (`watchdog.yml`, every 3 hours) runs `review_triage.watchdog`. It fails when an allowlisted
+     app has no successful run in the last 14 hours, or has never had one. GitHub emails the repository owner when a
+     workflow run fails.
+- **Why:** run 48218373089 stored 500 reviews and classified 19, but skipped the digest with `RuntimeError`. Replaying
+  the same prompt on the same model succeeded 3 of 3 from a local machine, so the failure was transient. With the old
+  gate, the digest would have stayed missing until new reviews came in. With no watchdog, a schedule that GitHub
+  dropped produced no signal at all.
+- **What it does not guarantee:**
+  - GitHub can still delay or drop runs. The watchdog turns a gap into a failed check. It does not make the run happen.
+  - A public repository disables scheduled workflows after 60 days with no repository activity ([GitHub docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)).
+    That stops both workflows, the watchdog included, so nothing reports the stop. Re-enable them in the Actions tab.
+  - Apple may refuse GitHub runners at any time. The watchdog then reports a gap after 14 hours.
+  - Gemini quota is not verified. The schedule makes about 84 classify calls a day, plus digest calls and any retries.
+    Check the quota in AI Studio.
+  - The Cloudflare token expires after the period chosen when it was created (1 year in the setup). Rotate it before then.
+- **Options considered:** a watchdog step inside the ingest job (rejected: when GitHub drops the schedule, the ingest job
+  never starts, so it cannot report its own absence). A daily watchdog (rejected: a 14-hour limit could go unchecked
+  for up to 24 hours).
+- **Next Action:** if the watchdog fails, open its log, check that the ingest workflow is enabled, and check the last
+  `runs` rows. Rotate the Gemini key and the Cloudflare token as planned.
 
 ## Open items that need a decision, not code
 

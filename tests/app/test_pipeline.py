@@ -1,3 +1,4 @@
+import logging
 from dataclasses import replace
 from datetime import datetime, timedelta
 
@@ -190,3 +191,29 @@ def test_a_configuration_error_stops_the_run_instead_of_counting_transient_error
         pipeline(store, model=refused)
     assert store.runs[-1]["status"] == "error"
     assert store.runs[-1]["summary"] == {"error": "ModelConfigError"}
+
+
+def test_a_failed_digest_is_built_on_the_next_run_even_when_nothing_is_new():
+    store = MemoryStore()
+    _, first = pipeline(store, model=StubModel(digest="not json at all"))
+    assert first.digest_calls == 1
+    assert run(store.latest_digest(APP, "us")) is None, "the rejected digest must not be saved"
+
+    res, second = pipeline(store)
+    assert second.digest_calls == 1, "no new reviews, but no digest exists, so the digest is rebuilt"
+    assert res["classified"] == 0 and res["newReviews"] == 0
+    assert run(store.latest_digest(APP, "us")) is not None
+
+
+def test_model_failure_on_digest_logs_the_reason_and_skips(caplog):
+    class DownOnDigest(StubModel):
+        async def __call__(self, messages, max_tokens):
+            if messages[0]["content"].startswith("You classify"):
+                return await super().__call__(messages, max_tokens)
+            raise RuntimeError("gemini returned HTTP 503 after retries")
+
+    caplog.set_level(logging.WARNING, logger="review_triage")
+    store = MemoryStore()
+    res, _ = pipeline(store, model=DownOnDigest())
+    assert res["digest"] == {"skipped": "model error: RuntimeError"}
+    assert "gemini returned HTTP 503 after retries" in caplog.text

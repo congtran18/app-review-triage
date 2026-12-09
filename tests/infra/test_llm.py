@@ -83,16 +83,16 @@ def test_gemini_retries_a_429_once_then_succeeds():
     post = FakePost((429, ""), (200, OK_BODY))
     sleeps = Sleeps()
     assert run(gemini_complete("k", "m", post, sleep=sleeps)(SYSTEM_AND_USER, 1)) == "ok"
-    assert len(post.calls) == 2 and sleeps.delays == [1.0]
+    assert len(post.calls) == 2 and sleeps.delays == [2.0]
 
 
-def test_gemini_gives_up_after_two_retries_and_the_error_stays_retryable():
-    post = FakePost((503, ""), (503, ""), (503, ""))
+def test_gemini_gives_up_after_three_retries_and_the_error_stays_retryable():
+    post = FakePost((503, ""), (503, ""), (503, ""), (503, ""))
     sleeps = Sleeps()
     with pytest.raises(RuntimeError, match="after retries") as info:
         run(gemini_complete("k", "m", post, sleep=sleeps)(SYSTEM_AND_USER, 1))
     assert not isinstance(info.value, ModelConfigError)
-    assert len(post.calls) == 3 and sleeps.delays == [1.0, 2.0]
+    assert len(post.calls) == 4 and sleeps.delays == [2.0, 4.0, 8.0]
 
 
 def test_gemini_bad_key_is_a_configuration_error_with_no_retry_and_no_echo():

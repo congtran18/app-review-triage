@@ -8,7 +8,7 @@ Python 3.12, FastAPI, and Cloudflare Python Workers (Free plan target). Storage 
 
 1. **Ingest.** Pages through the public Apple customer-reviews RSS feed, newest first. The feed exposes at most 10 pages (about 500 reviews) per app and country. Each run stops early once a page is already stored.
 2. **Classify.** Each new review gets a category (`bug`, `feature_request`, `praise`, `complaint`, `other`) and a severity from 1 to 3. Output that is not valid JSON, or has an unknown value, is rejected. The review is marked `unclassified`, so it is not paid for again. Transport errors leave the review pending for the next run.
-3. **Digest.** Actionable reviews (bug, complaint, feature request) are grouped into up to 5 themes. The verifier checks that each theme cites review IDs that exist, that the quote comes from one of those reviews, and that the quote appears verbatim after normalizing quotes and whitespace. If no theme passes, nothing is saved.
+3. **Digest.** Actionable reviews (bug, complaint, feature request) are grouped into up to 5 themes. The verifier checks that each theme cites review IDs that exist, that the quote comes from one of those reviews, and that the quote appears verbatim after normalizing quotes and whitespace. If no theme passes, nothing is saved. A digest that failed or was rejected is rebuilt on the next run, even when no new review arrived (ADR-13).
 4. **Serve.** `GET /api/digest?app=...&country=...` returns the latest verified digest. `GET /` shows it. Every response carries a Content-Security-Policy and related security headers.
 5. **Run log.** Each run writes one row to `runs`, successful or failed, with its counts or the error type. A feed failure returns HTTP 502 from `POST /api/run`. The scheduled run on GitHub Actions writes the same rows through the REST API.
 
@@ -26,9 +26,10 @@ src/review_triage/
   api.py             FastAPI routes, auth, error shape
   entry.py           Cloudflare Python Worker entry point
   runner.py          scheduled ingest entry point, run by GitHub Actions
+  watchdog.py        freshness check for the ingest, run by GitHub Actions every 3 hours
   web/page.py        the single HTML page
 migrations/          D1 schema as numbered migrations, applied in order
-.github/workflows/  ci.yml (checks on every push), ingest.yml (the 6-hour ingest)
+.github/workflows/  ci.yml (checks on every push), ingest.yml (every 6 hours), watchdog.yml (every 3 hours)
 tests/               pytest, mirrors the layout above, plus contract tests that run one check set on MemoryStore and on SQLite
 scripts/smoke_rss.py live check against the real feed
 ```
@@ -39,6 +40,7 @@ scripts/smoke_rss.py live check against the real feed
 - **CPU.** The free plan allows 10 ms of CPU per invocation. The Worker has no cron now (ADR-12), so the limit applies to page, digest, and manual run requests. The scheduled ingest runs on GitHub Actions. ADR-2 keeps the measurements of the old Worker cron: 15–21 ms on CPython, so it would probably have hit the Free limit.
 - **Free-tier data use.** Google's terms say unpaid services may use prompts and responses to improve products, and human reviewers may read them. Review text is public, but do not send anything private through a free key. Whether a key on a billed project is covered by the paid-tier rule is not settled in the terms read so far. Check the current terms before relying on it.
 - **Untrusted input.** Review text reaches the model. The prompts say so, and the verifier checks quotes, titles, and categories. That reduces prompt-injection risk. It does not remove it, so a theme title is a model's wording and not a fact.
+- **Schedule.** GitHub runs the ingest every 6 hours. GitHub can delay or drop runs, and it disables schedules on a public repository after 60 days with no activity. The watchdog reports a gap longer than 14 hours as a failed run (ADR-13). It does not make the missing run happen.
 - **Verbatim is not accurate.** A quote can be exact and still be one review out of a hundred. The digest does not yet require a minimum number of reviews per theme.
 
 ## Run the tests (no network, no account)
@@ -50,7 +52,7 @@ uv sync --locked --extra dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
 ```
 
-208 tests pass. Coverage of `src/review_triage` is 100% for lines and branches, and the run fails below that (`fail_under` in `pyproject.toml`). `.github/workflows/ci.yml` runs the same checks on every push from the lock file. The tests cover URL building, parsing of a real feed sample, paging limits, retries, early stop, failure behavior, classification parsing, quote verification, the pipeline with a stub model, the D1 store against a fake binding, the D1 REST binding against the same SQLite schema, the ingest job end to end with fakes, the Worker entry point against stubbed runtime modules, the Worker and ingest workflow settings agreeing, the allowlist, the token check, and the HTTP routes. Ruff and mypy (strict) pass on `src`.
+224 tests pass. Coverage of `src/review_triage` is 100% for lines and branches, and the run fails below that (`fail_under` in `pyproject.toml`). `.github/workflows/ci.yml` runs the same checks on every push from the lock file. The tests cover URL building, parsing of a real feed sample, paging limits, retries, early stop, failure behavior, classification parsing, quote verification, the pipeline with a stub model, the D1 store against a fake binding, the D1 REST binding against the same SQLite schema, the ingest job end to end with fakes, the Worker entry point against stubbed runtime modules, the watchdog freshness check, the Worker and workflow settings agreeing, the allowlist, the token check, and the HTTP routes. Ruff and mypy (strict) pass on `src`.
 
 ## Check the live feed
 
@@ -100,7 +102,9 @@ gh workflow run ingest.yml
 gh run watch
 ```
 
-The `APPS`, `CLASSIFY_BATCH`, and `GEMINI_MODEL` values live in both `wrangler.toml` and `.github/workflows/ingest.yml`. Change them in both places. `tests/test_config_sync.py` fails the build if they differ.
+The `APPS`, `CLASSIFY_BATCH`, and `GEMINI_MODEL` values live in `wrangler.toml` and `.github/workflows/ingest.yml`, and `APPS` also lives in `.github/workflows/watchdog.yml`. Change them in every place. `tests/test_config_sync.py` fails the build if they differ.
+
+The watchdog uses the same two secrets and the same variables. It runs every 3 hours on its own. Its first run is `gh workflow run watchdog.yml`.
 
 ### 3. Check
 

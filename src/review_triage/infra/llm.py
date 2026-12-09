@@ -6,7 +6,7 @@ Two providers are registered in entry.py:
 
 Failure contract:
 - Retryable (429, 5xx, empty text, transport errors): the error is raised and the review stays pending.
-  Gemini retries 429 and 5xx twice with backoff before raising.
+  Gemini retries 429 and 5xx three times with backoff before raising (ADR-13).
 - Configuration (other 4xx, such as a bad key or an unknown model): ModelConfigError. The run stops, because a
   retry cannot fix it.
 
@@ -27,8 +27,9 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 # Sent by the Google docs examples as read on 2026-12-09.
 GEMINI_API_REVISION = "2026-05-20"
 GEMINI_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-# One delay per retry, so the first attempt plus two retries is the whole budget.
-GEMINI_BACKOFF_S = (1.0, 2.0)
+# One delay per retry, so the first attempt plus three retries is the whole budget (about 14 s of waiting).
+# A 503 under load often clears within seconds, and the first two-retry budget was too short (ADR-13).
+GEMINI_BACKOFF_S = (2.0, 4.0, 8.0)
 
 
 class ModelConfigError(RuntimeError):
