@@ -221,7 +221,7 @@ GitHub disables scheduled workflows on a public repo after 60 days with no repos
 
 ## Contributors
 
-GitHub lists `claude` as a contributor because commits in this repo end with a `Co-Authored-By: Claude Haiku 5.5` trailer (12 commits as of 2026-12-09). The trailer has no runtime effect. Removing it from `main` would mean rewriting history, which the repo owner has to decide.
+The history on `main` has no AI attribution trailer. It was rewritten on 2026-12-09, and the commit SHAs before that date no longer exist on `main` (ADR-16). Commits made with an AI assistant may carry a `Co-Authored-By` trailer, and GitHub then lists that assistant as a contributor. Keep that in mind before adding one.
 
 ## License
 
