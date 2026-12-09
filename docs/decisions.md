@@ -132,7 +132,7 @@ Queues option, which keeps the free plan.
 
 ## ADR-12: scheduled ingest runs on GitHub Actions and writes to D1 over REST
 
-- **Decision (2026-12-09):** `.github/workflows/ingest.yml` runs `python -m review_triage.runner` every 6 hours at minute 23. The runner runs the same pipeline as `POST /api/run`. It reaches D1 through `RestDatabase` (`infra/d1_rest.py`), which has the binding's method surface, so `D1Store` and its contract tests do not change. The Worker has no cron. It serves the page and the digest.
+- **Decision (2026-12-09):** `.github/workflows/ingest.yml` runs `python -m review_triage.runner` every 6 hours at minute 23. The runner runs the pipeline that the manual `POST /api/run` route used to start, and that route is gone (ADR-16). It reaches D1 through `RestDatabase` (`infra/d1_rest.py`), which has the binding's method surface, so `D1Store` and its contract tests do not change. The Worker has no cron. It serves the page and the digest.
 - **Why:** the feed answered a GitHub runner with HTTP 200 (probe run 48215002505) and refused the Worker with 403 (ADR-11). Standard runners in public repositories are free, per [GitHub's billing docs](https://docs.github.com/en/billing/concepts/product-billing/github-actions), read 2026-12-09. Removing the Worker cron also removes the scheduled CPU risk in ADR-2.
 
 | Option | Fixes the 403 | Cost | Unknowns | Next Action |
@@ -181,7 +181,7 @@ Queues option, which keeps the free plan.
 ## ADR-14: batch size, watchdog cadence and a data check, from measured volume
 
 - **Decision (2026-12-09):**
-  1. `CLASSIFY_BATCH` goes from 20 to 30 in `wrangler.toml` and `ingest.yml`.
+  1. `CLASSIFY_BATCH` goes from 20 to 30 in `ingest.yml`. It was also in `wrangler.toml` until ADR-16 removed it there.
   2. The watchdog runs every 6 hours instead of every 3 (ADR-13 item 4 is updated here).
   3. The watchdog adds a data check. It fails when the newest review of an app is older than 48 hours, even when every
      job run is green.
@@ -316,7 +316,7 @@ Queues option, which keeps the free plan.
 | Edited reviews are never refreshed | A fixed complaint stays in the digest | Decide: refresh and reclassify when `updatedAt` changes? |
 | Minimum reviews per theme | One review can look like a trend | Decide the threshold (suggestion: 2) |
 | Digest window | Brief says weekly, code uses the latest classified reviews | Decide the window |
-| Free plan vs Paid | Decided: Free, measured. Free gives 10 ms CPU per invocation. The Worker has no cron now (ADR-12), so exceededCpu can only come from page, digest and manual run requests | Deploy, then count `exceededCpu` outcomes for a week. If they appear, switch to Paid or split the work (ADR-2) |
+| Free plan vs Paid | Decided: Free, measured. Free gives 10 ms CPU per invocation. The Worker has no cron now (ADR-12), so exceededCpu can only come from page and digest requests | Deploy, then count `exceededCpu` outcomes for a week. If they appear, switch to Paid or split the work (ADR-2) |
 | Model provider | Gemini is the default (`gemini-3.5-flash-lite`), chosen on 9 live reviews. Workers AI was removed from the Worker (ADR-16). Accuracy per category is not measured | Hand-label about 150 reviews and report per-category precision and recall. Check quota and billing in AI Studio |
 | Apple RSS terms | The feed is undocumented | Read the terms before a public repo or production use |
 | Stuck `running` rows | A job killed mid-run leaves a `running` row. The 14 h freshness check still alarms, but the log does not name the row | Add a check for `running` rows older than 1 h if the alarm fires with no clear cause |
