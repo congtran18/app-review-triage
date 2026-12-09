@@ -9,6 +9,7 @@ GitHub emails the repository owner when a workflow run fails, so both kinds of f
 (ADR-13, ADR-14)."""
 
 import asyncio
+import json
 import logging
 import os
 from collections.abc import Mapping
@@ -38,6 +39,17 @@ async def last_successful_runs(db: RestDatabase) -> dict[tuple[str, str], str]:
     return {(row["app_id"], row["country"]): row["last"] for row in result["results"]}
 
 
+async def latest_successful_summaries(db: RestDatabase) -> dict[tuple[str, str], str]:
+    """The summary JSON of each app's latest successful run. It records what the digest step did."""
+    result = await db.prepare(
+        "SELECT r.app_id AS app_id, r.country AS country, r.summary AS summary FROM runs r "
+        "JOIN (SELECT app_id, country, MAX(started_at) AS last FROM runs "
+        "WHERE status = 'ok' GROUP BY app_id, country) m "
+        "ON r.app_id = m.app_id AND r.country = m.country AND r.started_at = m.last WHERE r.status = 'ok'"
+    ).all()
+    return {(row["app_id"], row["country"]): row["summary"] for row in result["results"]}
+
+
 async def newest_reviews(db: RestDatabase) -> dict[tuple[str, str], str]:
     result = await db.prepare(
         "SELECT app_id, country, MAX(updated_at) AS newest FROM reviews GROUP BY app_id, country"
@@ -60,6 +72,20 @@ def stale_apps(apps: list[AppRef], last_ok: Mapping[tuple[str, str], str], now: 
     return stale
 
 
+def failed_digests(apps: list[AppRef], summaries: Mapping[tuple[str, str], str]) -> list[str]:
+    """An app fails when its latest successful run could not build a digest because of the model.
+    A quiet day ("nothing new") is not a failure. The run stays green, so only this check reveals the gap."""
+    failed: list[str] = []
+    for ref in apps:
+        summary = summaries.get((ref.app_id, ref.country))
+        if summary is None:
+            continue
+        digest = json.loads(summary).get("digest") or {}
+        if str(digest.get("skipped", "")).startswith("model error"):
+            failed.append(f"{ref.app_id}:{ref.country}")
+    return failed
+
+
 def stale_reviews(apps: list[AppRef], newest: Mapping[tuple[str, str], str], now: datetime) -> list[str]:
     stale: list[str] = []
     for ref in apps:
@@ -69,8 +95,10 @@ def stale_reviews(apps: list[AppRef], newest: Mapping[tuple[str, str], str], now
     return stale
 
 
-async def _load(db: RestDatabase) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str]]:
-    return await last_successful_runs(db), await newest_reviews(db)
+async def _load(
+    db: RestDatabase,
+) -> tuple[dict[tuple[str, str], str], dict[tuple[str, str], str], dict[tuple[str, str], str]]:
+    return await last_successful_runs(db), await newest_reviews(db), await latest_successful_summaries(db)
 
 
 def main(env: Mapping[str, str], *, rest_post: Post = httpx_post, now: datetime | None = None) -> int:
@@ -88,17 +116,20 @@ def main(env: Mapping[str, str], *, rest_post: Post = httpx_post, now: datetime 
         return EXIT_CONFIG
 
     db = RestDatabase(env["CF_ACCOUNT_ID"], env["CF_D1_DATABASE_ID"], env["CF_API_TOKEN"], rest_post)
-    last_ok, newest = asyncio.run(_load(db))
+    last_ok, newest, summaries = asyncio.run(_load(db))
     at = now or datetime.now(UTC)
     stale_runs = stale_apps(settings.apps, last_ok, at)
     stale_data = stale_reviews(settings.apps, newest, at)
+    stale_digest = failed_digests(settings.apps, summaries)
     run_hours = int(MAX_AGE.total_seconds() // 3600)
     review_hours = int(REVIEW_MAX_AGE.total_seconds() // 3600)
     if stale_runs:
         _LOG.error("no successful ingest run within %d hours for: %s", run_hours, ", ".join(stale_runs))
     if stale_data:
         _LOG.error("no review newer than %d hours for: %s", review_hours, ", ".join(stale_data))
-    if stale_runs or stale_data:
+    if stale_digest:
+        _LOG.error("the latest successful run could not build a digest (model error) for: %s", ", ".join(stale_digest))
+    if stale_runs or stale_data or stale_digest:
         return EXIT_STALE
     _LOG.info(
         "all %d app(s): ingest run within %d h, newest review within %d h",

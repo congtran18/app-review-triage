@@ -29,7 +29,7 @@ src/review_triage/
   watchdog.py        freshness check for the ingest, run by GitHub Actions every 6 hours
   web/page.py        the single HTML page
 migrations/          D1 schema as numbered migrations, applied in order
-.github/workflows/  ci.yml (checks on every push), ingest.yml (every 6 hours), watchdog.yml (every 6 hours)
+.github/workflows/  ci.yml (checks and actionlint on every push), ingest.yml (every 6 hours), watchdog.yml (every 6 hours), deploy.yml (after a green CI on main, off until AUTO_DEPLOY is set)
 tests/               pytest, mirrors the layout above, plus contract tests that run one check set on MemoryStore and on SQLite
 scripts/smoke_rss.py live check against the real feed
 ```
@@ -40,7 +40,7 @@ scripts/smoke_rss.py live check against the real feed
 - **CPU.** The free plan allows 10 ms of CPU per invocation. The Worker has no cron now (ADR-12), so the limit applies to page, digest, and manual run requests. The scheduled ingest runs on GitHub Actions. ADR-2 keeps the measurements of the old Worker cron: 15–21 ms on CPython, so it would probably have hit the Free limit.
 - **Free-tier data use.** Google's terms say unpaid services may use prompts and responses to improve products, and human reviewers may read them. Review text is public, but do not send anything private through a free key. Whether a key on a billed project is covered by the paid-tier rule is not settled in the terms read so far. Check the current terms before relying on it.
 - **Untrusted input.** Review text reaches the model. The prompts say so, and the verifier checks quotes, titles, and categories. That reduces prompt-injection risk. It does not remove it, so a theme title is a model's wording and not a fact.
-- **Schedule.** GitHub runs the ingest every 6 hours. GitHub can delay or drop runs, and it disables schedules on a public repository after 60 days with no activity. The watchdog reports a gap longer than 14 hours in ingest runs, or a feed with no review newer than 48 hours, as a failed run (ADR-13, ADR-14). It does not make the missing run happen.
+- **Schedule.** GitHub runs the ingest every 6 hours. GitHub can delay or drop runs, and it disables schedules on a public repository after 60 days with no activity. The watchdog reports a gap longer than 14 hours in ingest runs, a feed with no review newer than 48 hours, or a latest successful run whose digest failed on a model error, as a failed run (ADR-13, ADR-14, ADR-15). It does not make the missing run happen.
 - **Verbatim is not accurate.** A quote can be exact and still be one review out of a hundred. The digest does not yet require a minimum number of reviews per theme.
 
 ## Run the tests (no network, no account)
@@ -52,7 +52,7 @@ uv sync --locked --extra dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
 ```
 
-224 tests pass. Coverage of `src/review_triage` is 100% for lines and branches, and the run fails below that (`fail_under` in `pyproject.toml`). `.github/workflows/ci.yml` runs the same checks on every push from the lock file. The tests cover URL building, parsing of a real feed sample, paging limits, retries, early stop, failure behavior, classification parsing, quote verification, the pipeline with a stub model, the D1 store against a fake binding, the D1 REST binding against the same SQLite schema, the ingest job end to end with fakes, the Worker entry point against stubbed runtime modules, the watchdog freshness check, the Worker and workflow settings agreeing, the allowlist, the token check, and the HTTP routes. Ruff and mypy (strict) pass on `src`.
+236 tests pass. Coverage of `src/review_triage` is 100% for lines and branches, and the run fails below that (`fail_under` in `pyproject.toml`). `.github/workflows/ci.yml` runs the same checks on every push from the lock file, and actionlint on the workflow files. The tests cover URL building, parsing of a real feed sample, paging limits, retries, early stop, failure behavior, classification parsing, quote verification, the pipeline with a stub model, the D1 store against a fake binding, the D1 REST binding against the same SQLite schema including retries on transport errors, the ingest job end to end with fakes, the Worker entry point against stubbed runtime modules, the watchdog freshness and digest checks, the Worker and workflow settings agreeing, the allowlist, the token check, and the HTTP routes. Ruff and mypy (strict) pass on `src`.
 
 ## Check the live feed
 
@@ -66,7 +66,7 @@ This fetches the real feed and runs the full pipeline on the live reviews. The m
 
 Two parts share one D1 database. The Worker serves the page and the digest. GitHub Actions runs the ingest every 6 hours (ADR-12).
 
-Status on 2026-12-09: the Worker is deployed, D1 is migrated, and the digest route answers. The ingest variables and the Gemini secret are set. A test run (run 48216084660) installed the locked environment and stopped on the missing `CF_API_TOKEN`, so the job has not written to D1 yet.
+Status on 2026-12-09: the Worker is deployed, D1 is migrated, and the digest route answers. The ingest variables and secrets are set. Manual ingest runs write to D1 over REST (run 48221044791 classified 30 reviews, 0 failed). The first scheduled runs are due at 06:23 UTC (ingest) and 06:41 UTC (watchdog) and have not been seen yet.
 
 ### 1. Worker
 
@@ -77,7 +77,7 @@ npx -y wrangler@4.64.0 login
 npx -y wrangler@4.64.0 d1 migrations apply app-review-triage --remote
 npx -y wrangler@4.64.0 secret put RUN_TOKEN       # bearer token for POST /api/run
 npx -y wrangler@4.64.0 secret put GEMINI_API_KEY  # AI Studio key, used only by POST /api/run
-uvx --from workers-py pywrangler deploy
+uvx --from workers-py==1.17.10 pywrangler deploy
 ```
 
 `POST /api/run` on the deployed Worker answers 502 `review feed unavailable`, because Apple refuses the Worker (ADR-11). Use it only after the feed path changes. The scheduled run does not depend on it.
@@ -104,7 +104,7 @@ gh run watch
 
 The `APPS`, `CLASSIFY_BATCH`, and `GEMINI_MODEL` values live in `wrangler.toml` and `.github/workflows/ingest.yml`, and `APPS` also lives in `.github/workflows/watchdog.yml`. Change them in every place. `tests/test_config_sync.py` fails the build if they differ.
 
-The watchdog uses the same two secrets and the same variables. It runs every 6 hours on its own. Its first run is `gh workflow run watchdog.yml`.
+The watchdog uses `CF_API_TOKEN` and the same variables, not the Gemini key. It runs every 6 hours on its own. Its first run is `gh workflow run watchdog.yml`.
 
 ### 3. Check
 
@@ -116,11 +116,26 @@ Before the first successful ingest this returns `{"digest": null}`. After it, th
 
 On the Workers AI path (`LLM_PROVIDER=workers_ai`), a 503 `model unavailable` usually means `AI_MODEL` is not a live model id. On the Gemini path, it means the model gave no usable answer on every attempt.
 
+### 4. Automatic deploy (off by default)
+
+`.github/workflows/deploy.yml` deploys the Worker after the `ci` workflow passes on `main` (ADR-15). It does nothing until you set the variable and the secret:
+
+```bash
+gh variable set AUTO_DEPLOY --body "true"
+gh secret set CF_DEPLOY_TOKEN       # paste when prompted
+```
+
+Create `CF_DEPLOY_TOKEN` as its own Cloudflare token, not the D1 token, with the Workers Scripts Edit permission on the account (the dashboard label may differ). Any value of `AUTO_DEPLOY` other than `true` turns the deploy off again. The deploy does not run D1 migrations, so apply a migration by hand before the commit that needs it reaches `main`.
+
+This path has not run yet. Read the first deploy log before you leave it on.
+
 ## Not verified yet
 
 - **Migrations.** `wrangler d1 migrations apply` is the documented Wrangler flow. Confirm the command and its `--remote` flag on the first deploy. The SQL itself runs on SQLite in the contract tests, which is a stand-in for D1.
 - **Cloudflare deploy.** The Worker is deployed. The digest route reads D1 through the binding and returns `null` before the first run. Not yet verified on the platform: the write path through the binding, the Gemini call from the Worker, and `POST /api/run`. The tests for `entry.py`, `D1Store`, and `workers_ai_complete` use stubs and fakes, so they prove the wiring and the error handling, not the live binding.
-- **Ingest on GitHub Actions.** The runner install and the entry point are verified (run 48216084660). Unverified until a run gets past `CF_API_TOKEN`: the D1 write path, the REST parameter types (ADR-12), and whether Apple keeps answering GitHub runners. GitHub can delay or drop scheduled runs, and it disables schedules on a public repo after 60 days with no activity.
+- **Ingest on GitHub Actions.** Manual runs are verified: run 48221044791 wrote 30 classified reviews to D1 over REST (ADR-12). Not yet seen: a scheduled run, and whether Apple keeps answering GitHub runners (ADR-11). GitHub can delay or drop scheduled runs, and it disables schedules on a public repo after 60 days with no activity.
+- **Automatic deploy.** `deploy.yml` has not run. Unverified: pywrangler on an Actions runner, the scopes `CF_DEPLOY_TOKEN` needs, and whether a deploy keeps the Worker secrets.
+- **Failure alerts.** GitHub emails the repo owner about failed runs only if email notifications for Actions are on. Not checked from here.
 - **Pydantic on Pyodide.** Pydantic comes in through FastAPI (not pinned directly), and it includes compiled code. Confirm that the pinned version loads in the Python Workers runtime. If it does not, run the same app on a VPS with uvicorn.
 - **Model.** The default provider is Gemini through the Interactions API, with the key in the `GEMINI_API_KEY` secret. The model is `gemini-3.5-flash-lite`. On 9 live reviews on 2026-12-09 it returned valid JSON for 9 of 9, with a 0.8 s mean. Two larger models did not return usable output in the same run (ADR-10). Accuracy per category is not measured yet. Hand-label a sample before trusting a category. `LLM_PROVIDER=workers_ai` switches to Workers AI with no key.
 - **Accuracy.** No labeled set exists yet. Hand-label about 200 reviews and report precision and recall per category before claiming any accuracy number.

@@ -206,6 +206,40 @@ Queues option, which keeps the free plan.
 - **Next Action:** check the next two ingest runs. `classified` should be 30 and `failed` 0. Count the pending reviews
   again in D1 to confirm the backlog falls. Watch for 429 in the logs.
 
+## ADR-15: deploy behind a switch, a digest check in the watchdog, retries on transport errors
+
+- **Decision (2026-12-09):**
+  1. `.github/workflows/deploy.yml` deploys the Worker after `ci` passes on `main`. It runs only when the repository
+     variable `AUTO_DEPLOY` is `true`, and it uses its own secret, `CF_DEPLOY_TOKEN`, with Workers Scripts Edit on the
+     account. The default is off. A deploy token can replace the code that serves the page, so turning the switch on
+     is the user's call.
+  2. The watchdog also fails when the latest successful run for an app could not build its digest because the model
+     failed (`digest.skipped` starts with `model error`). Before this, a green job with a failed digest passed.
+  3. `RestDatabase.send` retries transport errors (a dropped connection, a timeout) with the same waits as HTTP 429 and
+     5xx: 1 s, then 2 s, then the error is raised. Before, one dropped connection ended the run.
+  4. CI runs actionlint 1.7.12.25 over every workflow. The deploy pins workers-py 1.17.10, the version used for the
+     manual deploys.
+- **Why:**
+  - The watchdog checked that runs happened and that reviews were fresh, but not that a run produced a digest. A run
+    that saved reviews and then failed the digest step stayed green.
+  - A transport error on one REST call failed the whole run, although the same call usually succeeds seconds later.
+  - A deploy from `main` puts a credential in GitHub that can change the live Worker. Until the first deploy from
+    Actions is seen to work, the switch keeps that path closed.
+- **Risks and trade-offs:**
+  - The deploy path has not run. Whether pywrangler works on an Actions runner, what scopes `CF_DEPLOY_TOKEN` needs,
+    and whether a deploy keeps the Worker secrets are all unverified. The first run shows them.
+  - Deploys do not run D1 migrations. A commit that needs a new table must have its migration applied by hand before
+    the commit lands on `main`. Otherwise the new Worker queries a missing table and the digest route fails.
+  - A retry can repeat a write the server already applied. The review insert is `INSERT OR IGNORE` and the updates
+    set fixed values, so they are safe to repeat. `INSERT INTO runs` and `INSERT INTO digests` are not. A lost
+    response can leave one extra `running` row or one extra digest. The digest route reads the highest `id`
+    (`ORDER BY id DESC`), so an extra digest is harmless. An extra `running` row is a stuck row (see the open items).
+  - The digest check fails every 6 hours while the model is down. That is the intent, but a Gemini outage then shows
+    as a red run until the model recovers.
+- **Next Action:** check the next scheduled ingest (06:23 UTC) and watchdog (06:41 UTC) on 2026-12-09. Then confirm the
+  deploy job is skipped on the next green CI. To turn the deploy on, set `AUTO_DEPLOY` and `CF_DEPLOY_TOKEN`, push one
+  commit, and read the deploy log for pywrangler or permission errors before leaving it on.
+
 ## Open items that need a decision, not code
 
 | Item | Why it matters | Next Action |
@@ -216,3 +250,10 @@ Queues option, which keeps the free plan.
 | Free plan vs Paid | Decided: Free, measured. Free gives 10 ms CPU per invocation. The Worker has no cron now (ADR-12), so exceededCpu can only come from page, digest and manual run requests | Deploy, then count `exceededCpu` outcomes for a week. If they appear, switch to Paid or split the work (ADR-2) |
 | Model provider | Gemini is the default (`gemini-3.5-flash-lite`), chosen on 9 live reviews. Workers AI stays as `LLM_PROVIDER=workers_ai`. Accuracy per category is not measured | Hand-label about 150 reviews and report per-category precision and recall. Check quota and billing in AI Studio |
 | Apple RSS terms | The feed is undocumented | Read the terms before a public repo or production use |
+| Worker `POST /api/run` | Always answers 502 on the Worker, yet still holds `RUN_TOKEN` and `GEMINI_API_KEY` as Worker secrets. The scheduled ingest does not use it | Recommended: delete the route and both secrets. User decision |
+| Unused `[ai]` binding and `AI_MODEL` in `wrangler.toml` | Config suggests Workers AI is in use. The default provider is Gemini | Remove with the `workers_ai` provider, or document why both stay |
+| Dependabot covers only GitHub Actions | Python dependencies in `uv.lock` get no update PRs | Check whether Dependabot's `uv` ecosystem works for this repo, then add it. Not verified |
+| Stuck `running` rows | A job killed mid-run leaves a `running` row. The 14 h freshness check still alarms, but the log does not name the row | Add a check for `running` rows older than 1 h if the alarm fires with no clear cause |
+| Failure email | GitHub emails the owner about failed runs only when notifications are on. Not verified from here | User: confirm in GitHub notification settings |
+| Scheduled workflows on a public repo | GitHub disables schedules on a public repo after 60 days with no repository activity | User: set a reminder at 45 days. Check with `gh workflow list --all` |
+| Automatic deploy | `deploy.yml` exists and is off. It has not run | User: set `AUTO_DEPLOY` and `CF_DEPLOY_TOKEN` after reading the first deploy log (ADR-15) |

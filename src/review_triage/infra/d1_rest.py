@@ -75,15 +75,25 @@ class RestDatabase:
         return await self.send({"batch": [s.request() for s in statements]})
 
     async def send(self, body: dict[str, Any]) -> list[dict[str, Any]]:
-        """One API call. Returns one result per statement, in order. Retries transient statuses with backoff."""
+        """One API call. Returns one result per statement, in order.
+
+        Retries transient statuses and transport errors (a timeout or a reset) with the same backoff. A transport
+        error that outlasts the budget is raised as D1RestError, carrying only the exception type name."""
         data = json.dumps(body)
-        status, text = await self.post(self.url, self.headers, data)
-        for delay in BACKOFF_S:
-            if status not in RETRY_STATUSES:
-                break
-            await self.sleep(delay)
-            status, text = await self.post(self.url, self.headers, data)
-        return _results(status, text)
+        last = len(BACKOFF_S)
+        for attempt in range(last + 1):
+            try:
+                status, text = await self.post(self.url, self.headers, data)
+            except Exception as exc:
+                if attempt == last:
+                    raise D1RestError(f"D1 REST transport error: {type(exc).__name__}") from exc
+                await self.sleep(BACKOFF_S[attempt])
+                continue
+            if status in RETRY_STATUSES and attempt < last:
+                await self.sleep(BACKOFF_S[attempt])
+                continue
+            return _results(status, text)
+        raise AssertionError("unreachable: the loop always returns or raises")  # pragma: no cover
 
 
 def _results(status: int, text: str) -> list[dict[str, Any]]:

@@ -203,3 +203,42 @@ def test_the_fake_rejects_a_wrong_token():
     fake = FakeD1Rest(new_sqlite_db().conn, token="other")
     with pytest.raises(D1RestError, match="HTTP 401"):
         run(RestDatabase(ACCOUNT, DATABASE, TOKEN, fake).prepare("SELECT 1").all())
+
+
+def test_a_transport_error_is_retried_once_then_the_call_succeeds():
+    fake = fresh_fake()
+    delays: list[float] = []
+    calls = {"n": 0}
+
+    async def flaky_then_fake(url, headers, body):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise TimeoutError("read timed out")
+        return await fake(url, headers, body)
+
+    result = run(
+        RestDatabase(ACCOUNT, DATABASE, TOKEN, flaky_then_fake, sleep=_recorder(delays))
+        .prepare("SELECT 1 AS one")
+        .all()
+    )
+    assert result["results"] == [{"one": 1}]
+    assert delays == [1.0]
+
+
+def test_a_transport_error_that_outlasts_the_budget_names_the_type_only():
+    delays: list[float] = []
+
+    async def always_down(url, headers, body):
+        raise ConnectionResetError("peer reset with a secret-looking detail")
+
+    with pytest.raises(D1RestError, match="ConnectionResetError") as info:
+        run(RestDatabase(ACCOUNT, DATABASE, TOKEN, always_down, sleep=_recorder(delays)).prepare("SELECT 1").all())
+    assert delays == [1.0, 2.0]
+    assert "secret-looking" not in str(info.value)
+
+
+def _recorder(delays):
+    async def sleep(seconds):
+        delays.append(seconds)
+
+    return sleep

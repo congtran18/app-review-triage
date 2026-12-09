@@ -27,6 +27,8 @@ jobs:
         run: uv run ruff check .
       - name: Format
         run: uv run ruff format --check .
+      - name: Workflow lint (actionlint)
+        run: uvx --from actionlint-py==1.7.12.25 actionlint
       - name: Type check (strict, src)
         run: uv run mypy
       - name: Tests with the 100% coverage gate

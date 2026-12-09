@@ -7,7 +7,15 @@ import pytest
 from sqlite_d1 import new_sqlite_db, rest_fake
 
 from review_triage.app.apps import AppRef
-from review_triage.watchdog import EXIT_CONFIG, EXIT_OK, EXIT_STALE, main, stale_apps, stale_reviews
+from review_triage.watchdog import (
+    EXIT_CONFIG,
+    EXIT_OK,
+    EXIT_STALE,
+    failed_digests,
+    main,
+    stale_apps,
+    stale_reviews,
+)
 
 TOKEN = "cf-token-marker"  # noqa: S105 - a placeholder, not a credential
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
@@ -155,3 +163,46 @@ def test_an_apps_value_with_no_app_is_a_config_error(caplog):
     caplog.set_level(logging.ERROR, logger="review_triage")
     assert check(db_with_runs([]), APPS=" , ") == EXIT_CONFIG
     assert "APPS lists no app" in caplog.text
+
+
+def db_with_summaries(runs):
+    """`runs`: (app_id, country, started_at, summary_json), all successful. One review arrives an hour before NOW."""
+    db = new_sqlite_db()
+    for app_id, country, started_at, summary in runs:
+        db.conn.execute(
+            "INSERT INTO runs (app_id, country, started_at, status, summary) VALUES (?, ?, ?, 'ok', ?)",
+            (app_id, country, started_at, summary),
+        )
+    db.conn.execute(
+        "INSERT INTO reviews (app_id, country, id, rating, updated_at) VALUES ('389801252', 'us', '0', 5, ?)",
+        (stamp(1),),
+    )
+    return db
+
+
+def test_a_latest_run_whose_digest_hit_a_model_error_fails(caplog):
+    caplog.set_level(logging.ERROR, logger="review_triage")
+    db = db_with_summaries([("389801252", "us", stamp(1), '{"digest": {"skipped": "model error: RuntimeError"}}')])
+    assert check(db) == EXIT_STALE
+    assert "could not build a digest (model error) for: 389801252:us" in caplog.text
+
+
+def test_a_later_successful_digest_clears_an_earlier_model_error():
+    db = db_with_summaries(
+        [
+            ("389801252", "us", stamp(7), '{"digest": {"skipped": "model error: RuntimeError"}}'),
+            ("389801252", "us", stamp(1), '{"digest": {"createdAt": "T", "kept": 5}}'),
+        ]
+    )
+    assert check(db) == EXIT_OK
+
+
+def test_a_quiet_day_is_not_a_digest_failure():
+    db = db_with_summaries(
+        [("389801252", "us", stamp(1), '{"digest": {"skipped": "nothing new since the last digest"}}')]
+    )
+    assert check(db) == EXIT_OK
+
+
+def test_failed_digests_ignores_an_app_with_no_successful_run():
+    assert failed_digests([AppRef("389801252", "us")], {}) == []
