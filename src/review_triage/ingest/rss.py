@@ -150,15 +150,18 @@ async def fetch_all_reviews(
 ) -> list[dict[str, Any]]:
     """Pages through the feed, newest first.
 
-    Stops at an empty page, at HTTP 400/404 after page 1, at pacing.max_pages, or when on_page(reviews) returns True.
-    on_page lets the caller stop once a whole page is already stored, which saves calls on every run.
-    A failure on page 1 is an error, not "no reviews", so a bad app id or a broken feed stays visible."""
+    Stops at an empty page after page 1, at HTTP 400/404 after page 1, at pacing.max_pages, or when on_page(reviews)
+    returns True. on_page lets the caller stop once a whole page is already stored, which saves calls on every run.
+    A failure on page 1 is an error, not "no reviews". So is an empty page 1 with HTTP 200. Apple sometimes
+    answers that way, and a watched app always has reviews, so the run must fail and show it."""
     by_id: dict[str, dict[str, Any]] = {}
     page_limit = min(pacing.max_pages, MAX_PAGES)
     for page in range(1, page_limit + 1):
         reviews = await _fetch_page(app_id, country, page, fetch)
-        if not reviews:  # None (feed ended) or an empty page
-            break
+        if not reviews:
+            if page == 1 and reviews is not None:
+                raise FeedError(f"RSS page 1 has no reviews for app {app_id} ({country})")
+            break  # None: the feed ended after an earlier page
         by_id.update({r["id"]: r for r in reviews})
         if on_page and await on_page(reviews):
             break

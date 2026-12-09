@@ -158,11 +158,22 @@ def test_fetch_reports_an_error_for_a_later_page_that_fails():
         run(fetch_all_reviews(APP, "us", fetch, pacing=NO_DELAY))
 
 
-def test_fetch_stops_on_an_empty_page():
+def test_fetch_stops_on_an_empty_page_after_the_first():
+    page_one = feed_page_json([review("a", "x")])
+
+    async def fetch(url):
+        return (200, page_one) if "page=1/" in url else (200, '{"feed":{"entry":[]}}')
+
+    assert [r["id"] for r in run(fetch_all_reviews(APP, "us", fetch, pacing=NO_DELAY))] == ["a"]
+
+
+def test_fetch_fails_when_the_first_page_is_empty_even_with_http_200():
+    # Apple answers 200 with no entries for some requests. A watched app always has reviews, so this is a failure.
     async def fetch(_url):
         return 200, '{"feed":{"entry":[]}}'
 
-    assert run(fetch_all_reviews(APP, "us", fetch, pacing=NO_DELAY)) == []
+    with pytest.raises(FeedError, match="RSS page 1 has no reviews"):
+        run(fetch_all_reviews(APP, "us", fetch, pacing=NO_DELAY))
 
 
 def test_fetch_retries_a_transport_error_then_succeeds():
@@ -207,11 +218,12 @@ def test_fetch_reports_non_json_body_clearly():
         run(fetch_all_reviews(APP, "us", html, pacing=NO_DELAY))
 
 
-def test_fetch_treats_a_json_array_body_as_an_empty_page():
+def test_fetch_treats_a_json_array_body_on_page_one_as_an_empty_first_page():
     async def array(_url):
         return 200, "[1, 2]"
 
-    assert run(fetch_all_reviews(APP, "us", array, pacing=NO_DELAY)) == []
+    with pytest.raises(FeedError, match="RSS page 1 has no reviews"):
+        run(fetch_all_reviews(APP, "us", array, pacing=NO_DELAY))
 
 
 def test_fetch_waits_between_pages_when_a_delay_is_set():
