@@ -1,0 +1,33 @@
+# Cloudflare Python Worker. Deploy steps are in README.md. Nothing secret lives in this file.
+# UNVERIFIED: the Python Workers flags and entry format follow Cloudflare's Python docs.
+# Confirm against https://developers.cloudflare.com/workers/languages/python/ before the first deploy.
+name = "app-review-triage"
+main = "src/review_triage/entry.py"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["python_workers"]
+
+[observability]
+enabled = true  # Workers Logs for run and error lines. Needs Wrangler 3.78.6 or newer. Not yet tested on a deploy.
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "app-review-triage"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[triggers]
+crons = ["0 */6 * * *"]
+
+[vars]
+# Allowlist of "appId:country". Replace with the apps you want to track.
+APPS = "389801252:us"
+# Llama 3.1 8B instruct is on the May 30, 2026 deprecation list. Llama 3.2 3B is not on that list.
+# Neither the catalog nor the pricing page confirms it is live, so the first run must confirm it.
+AI_MODEL = "@cf/meta/llama-3.2-3b-instruct"
+CLASSIFY_BATCH = "20"
+# "gemini" (key in the GEMINI_API_KEY secret) or "workers_ai" (AI binding, no key).
+LLM_PROVIDER = "gemini"
+# Model id from Google's models page (gemini-3.5-flash-lite is marked Stable there as of 2026-12-09).
+GEMINI_MODEL = "gemini-3.5-flash-lite"

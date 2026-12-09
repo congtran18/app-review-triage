@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Cloudflare / local secrets
+.wrangler/
+.dev.vars
+.env
+
+# OS / editor
+.DS_Store
+*.log
+.coverage
+htmlcov/
