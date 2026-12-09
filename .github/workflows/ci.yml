@@ -34,3 +34,20 @@ jobs:
         run: uv run mypy
       - name: Tests with the 100% coverage gate
         run: uv run pytest --cov
+
+  # The Worker bundle has to build before a deploy can succeed. A dry run uploads nothing and needs no account.
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - name: Vendor the Python packages
+        run: uvx --from workers-py==1.17.10 pywrangler sync
+      - name: Build the Worker bundle (dry run, no upload)
+        run: npx -y wrangler@4.64.0 deploy --dry-run --outdir "$RUNNER_TEMP/worker-out"

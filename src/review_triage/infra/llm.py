@@ -1,8 +1,6 @@
 """Model adapters. complete(messages, max_tokens) -> str. The pipeline decides what a failure means.
 
-Two providers are registered in entry.py:
-- gemini (the default): the Gemini Interactions endpoint, with the key held as a Worker secret.
-- workers_ai: the Workers AI binding, which needs no key.
+One provider: Gemini, through the Interactions endpoint. The scheduled ingest job calls it (runner.py, ADR-16).
 
 Failure contract:
 - Retryable (429, 5xx, empty text, transport errors): the error is raised and the review stays pending.
@@ -10,7 +8,6 @@ Failure contract:
 - Configuration (other 4xx, such as a bad key or an unknown model): ModelConfigError. The run stops, because a
   retry cannot fix it.
 
-UNVERIFIED on the live platform for the Workers AI path: the call shape follows the documented JavaScript binding.
 The Gemini response shape was checked live on 2026-12-09 with gemini-3.5-flash-lite."""
 
 import asyncio
@@ -34,19 +31,6 @@ GEMINI_BACKOFF_S = (2.0, 4.0, 8.0)
 
 class ModelConfigError(RuntimeError):
     """The provider refused the request for a reason a retry cannot fix, such as a bad key or an unknown model."""
-
-
-def workers_ai_complete(ai_binding: Any, model: str) -> Complete:
-    async def complete(messages: list[dict[str, str]], max_tokens: int) -> str:
-        out = await ai_binding.run(model, {"messages": messages, "max_tokens": max_tokens, "temperature": 0})
-        response = out.get("response") if isinstance(out, dict) else getattr(out, "response", None)
-        if not isinstance(response, str) or not response.strip():
-            # Raised, not returned: an empty reply is a transient failure. Returning "" would mark the review
-            # as unparseable, and it would never be retried.
-            raise RuntimeError("model returned no text")
-        return response
-
-    return complete
 
 
 def gemini_complete(api_key: str, model: str, post: Post, sleep: Sleep = asyncio.sleep) -> Complete:

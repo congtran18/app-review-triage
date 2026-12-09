@@ -240,6 +240,43 @@ Queues option, which keeps the free plan.
   deploy job is skipped on the next green CI. To turn the deploy on, set `AUTO_DEPLOY` and `CF_DEPLOY_TOKEN`, push one
   commit, and read the deploy log for pywrangler or permission errors before leaving it on.
 
+## ADR-16: the Worker holds no secrets, the manual run goes, and CI checks the bundle
+
+- **Decision (2026-12-09):**
+  1. The Worker serves the page and the digest and nothing else. `POST /api/run`, `RUN_TOKEN`, the Worker's model
+     providers, the `[ai]` binding, and `AI_MODEL` are removed. The Worker reads one setting, `APPS`.
+  2. `Settings` moves to `settings.py`, so the scheduled jobs no longer import the web layer. The bearer check
+     (`app/auth.py`) goes with the route.
+  3. Manual ingest is `gh workflow run ingest.yml`. It runs the same code and secrets as the schedule.
+  4. CI runs on pushes to `main` and on pull requests, not on every branch push. A `worker` job vendors the packages
+     and runs `wrangler deploy --dry-run`, which uploads nothing and needs no account. Dependabot watches `uv.lock`.
+  5. Route errors go through exception handlers registered in one place. Routes raise, and they do not build
+     error responses.
+  6. `deploy.yml` deploys only the commit at the tip of `main`. An older CI run that finishes late skips the deploy.
+- **Why:**
+  - `POST /api/run` answered 502 on the Worker, because Apple refuses the Worker (ADR-11). The scheduled job did the
+    same work with the same code, so the route was dead code that still held two secrets.
+  - The Workers AI provider could not run in the ingest job, which supports only Gemini. It was a second model path
+    that nothing ran.
+  - A bundle that cannot build would fail only at deploy time. The dry run catches it on every push.
+- **Verified on 2026-12-09:**
+  - Redeployed version `42ee6c44`. The page returns 200, and the digest returns 200 for `389801252:us` and 403 for
+    other apps. `POST /api/run` returns 404.
+  - `RUN_TOKEN` and `GEMINI_API_KEY` deleted from the Worker. `wrangler secret list` returns an empty list.
+  - `wrangler deploy --dry-run` lists two bindings only: `DB` and `APPS`. The bundle is 9.6 MiB, 2.4 MiB gzipped.
+  - `pywrangler sync` vendors into `python_modules/`, which matches `.gitignore` and the ruff exclude.
+  - Dependabot's `uv` ecosystem is supported (GitHub changelog, March 2025). The config is validated when GitHub
+    reads it, and that has not been checked yet.
+- **Risks and trade-offs:**
+  - The old route answered 502 until the redeploy, and the two secrets stayed on the Worker in the meantime. Both
+    are gone now, so the exposure is closed.
+  - The tip check reads `main` through `gh api`. It has not run on a real runner yet.
+  - Git history was rewritten on 2026-12-09 to drop the attribution trailers and the probe commit pair. Every commit
+    SHA changed. Nothing in the repo referred to them.
+- **Next Action:** check that the next scheduled ingest (06:23 UTC) and watchdog (06:41 UTC) still pass with the
+  changed code. Check the Dependabot tab for a configuration error. Keep `AUTO_DEPLOY` off until one manual deploy
+  has been read in full.
+
 ## Open items that need a decision, not code
 
 | Item | Why it matters | Next Action |
@@ -250,9 +287,6 @@ Queues option, which keeps the free plan.
 | Free plan vs Paid | Decided: Free, measured. Free gives 10 ms CPU per invocation. The Worker has no cron now (ADR-12), so exceededCpu can only come from page, digest and manual run requests | Deploy, then count `exceededCpu` outcomes for a week. If they appear, switch to Paid or split the work (ADR-2) |
 | Model provider | Gemini is the default (`gemini-3.5-flash-lite`), chosen on 9 live reviews. Workers AI stays as `LLM_PROVIDER=workers_ai`. Accuracy per category is not measured | Hand-label about 150 reviews and report per-category precision and recall. Check quota and billing in AI Studio |
 | Apple RSS terms | The feed is undocumented | Read the terms before a public repo or production use |
-| Worker `POST /api/run` | Always answers 502 on the Worker, yet still holds `RUN_TOKEN` and `GEMINI_API_KEY` as Worker secrets. The scheduled ingest does not use it | Recommended: delete the route and both secrets. User decision |
-| Unused `[ai]` binding and `AI_MODEL` in `wrangler.toml` | Config suggests Workers AI is in use. The default provider is Gemini | Remove with the `workers_ai` provider, or document why both stay |
-| Dependabot covers only GitHub Actions | Python dependencies in `uv.lock` get no update PRs | Check whether Dependabot's `uv` ecosystem works for this repo, then add it. Not verified |
 | Stuck `running` rows | A job killed mid-run leaves a `running` row. The 14 h freshness check still alarms, but the log does not name the row | Add a check for `running` rows older than 1 h if the alarm fires with no clear cause |
 | Failure email | GitHub emails the owner about failed runs only when notifications are on. Not verified from here | User: confirm in GitHub notification settings |
 | Scheduled workflows on a public repo | GitHub disables schedules on a public repo after 60 days with no repository activity | User: set a reminder at 45 days. Check with `gh workflow list --all` |

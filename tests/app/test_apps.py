@@ -1,7 +1,6 @@
 import pytest
 
 from review_triage.app.apps import AppRef, is_allowed, parse_apps
-from review_triage.app.auth import is_authorized
 
 
 def test_parse_apps_reads_pairs_and_defaults_country_to_us():
@@ -29,14 +28,3 @@ def test_is_allowed_matches_app_and_country():
     assert is_allowed(apps, "389801252", "us")
     assert not is_allowed(apps, "389801252", "gb")
     assert not is_allowed(apps, "111111111", "us")
-
-
-def test_is_authorized_needs_the_exact_bearer_token():
-    assert is_authorized("Bearer s3cret", "s3cret")
-    assert not is_authorized("Bearer wrong", "s3cret")
-    assert not is_authorized(None, "s3cret")
-
-
-def test_is_authorized_refuses_when_no_token_is_configured():
-    assert not is_authorized("Bearer ", None)
-    assert not is_authorized("Bearer ", "")

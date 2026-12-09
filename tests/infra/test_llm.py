@@ -1,42 +1,13 @@
 import json
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from helpers import run
 
-from review_triage.infra.llm import GEMINI_URL, ModelConfigError, gemini_complete, workers_ai_complete
+from review_triage.infra.llm import GEMINI_URL, ModelConfigError, gemini_complete
 
 MESSAGES = [{"role": "user", "content": "hi"}]
 SYSTEM_AND_USER = [{"role": "system", "content": "S"}, {"role": "user", "content": "U"}]
 OK_BODY = json.dumps({"steps": [{"content": [{"text": "ok"}]}]})
-
-
-class FakeAI:
-    def __init__(self, output: Any) -> None:
-        self.output = output
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-
-    async def run(self, model: str, inputs: dict[str, Any]) -> Any:
-        self.calls.append((model, inputs))
-        return self.output
-
-
-def test_returns_text_from_a_dict_output_and_sends_model_and_inputs():
-    ai = FakeAI({"response": '{"category":"bug"}'})
-    assert run(workers_ai_complete(ai, "@cf/model")(MESSAGES, 120)) == '{"category":"bug"}'
-    assert ai.calls == [("@cf/model", {"messages": MESSAGES, "max_tokens": 120, "temperature": 0})]
-
-
-def test_reads_the_response_attribute_of_an_object_output():
-    ai = FakeAI(SimpleNamespace(response="ok"))
-    assert run(workers_ai_complete(ai, "m")(MESSAGES, 1)) == "ok"
-
-
-@pytest.mark.parametrize("output", [{}, {"response": None}, {"response": "   "}, SimpleNamespace()])
-def test_missing_or_blank_text_raises_so_the_review_stays_pending(output):
-    with pytest.raises(RuntimeError, match="no text"):
-        run(workers_ai_complete(FakeAI(output), "m")(MESSAGES, 1))
 
 
 class FakePost:

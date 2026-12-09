@@ -4,3 +4,12 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+  # Python dependencies from uv.lock. Supported by Dependabot since March 2025 (GitHub changelog).
+  - package-ecosystem: uv
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      python-deps:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

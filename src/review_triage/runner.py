@@ -12,13 +12,13 @@ import logging
 import os
 from collections.abc import Mapping
 
-from review_triage.api import Settings
 from review_triage.app.pipeline import Deps, Target, run_pipeline
 from review_triage.infra.d1_rest import RestDatabase
 from review_triage.infra.http import httpx_fetch, httpx_post
 from review_triage.infra.llm import Complete, Post, gemini_complete
 from review_triage.infra.store import D1Store, ReviewStore
 from review_triage.ingest.rss import Fetch
+from review_triage.settings import Settings
 
 EXIT_OK = 0
 EXIT_FAILED = 1

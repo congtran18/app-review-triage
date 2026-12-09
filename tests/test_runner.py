@@ -10,11 +10,11 @@ import pytest
 from helpers import StubModel, paged_fetch, review
 from sqlite_d1 import new_sqlite_db, rest_fake
 
-from review_triage.api import Settings
 from review_triage.app.apps import AppRef
 from review_triage.config import LIMITS
 from review_triage.infra.store import MemoryStore
 from review_triage.runner import EXIT_CONFIG, EXIT_FAILED, EXIT_OK, main, run_all
+from review_triage.settings import Settings
 
 TOKEN = "cf-token-marker"  # noqa: S105 - a placeholder, not a credential
 GEMINI = "gemini-key-marker"
@@ -29,7 +29,7 @@ FAST = replace(LIMITS, feed_delay_s=0.0, classify_interval_s=0.0)
 @pytest.fixture(autouse=True)
 def no_pauses(monkeypatch):
     # main() builds its limits from the environment, so patch the module-level defaults it reads.
-    monkeypatch.setattr("review_triage.api.LIMITS", FAST)
+    monkeypatch.setattr("review_triage.settings.LIMITS", FAST)
 
 
 def full_env(**overrides):
@@ -145,14 +145,14 @@ def test_secret_values_never_reach_the_log(caplog):
 
 def test_run_all_returns_each_failed_app_and_keeps_going():
     store = MemoryStore()
-    settings = Settings(apps=[AppRef("111111111", "us"), AppRef("389801252", "us")], run_token=None, limits=FAST)
+    settings = Settings(apps=[AppRef("111111111", "us"), AppRef("389801252", "us")], limits=FAST)
     failed = _run(run_all(settings, store, failing_feed_for("111111111"), StubModel()))
     assert failed == ["111111111:us"]
     assert [r["status"] for r in store.runs] == ["error", "ok"]
 
 
 def test_run_all_with_no_failures_returns_an_empty_list():
-    settings = Settings(apps=[AppRef("389801252", "us")], run_token=None, limits=FAST)
+    settings = Settings(apps=[AppRef("389801252", "us")], limits=FAST)
     assert _run(run_all(settings, MemoryStore(), paged_fetch(PAGES), StubModel())) == []
 
 

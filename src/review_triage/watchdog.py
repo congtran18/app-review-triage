@@ -15,11 +15,11 @@ import os
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
-from review_triage.api import Settings
 from review_triage.app.apps import AppRef
 from review_triage.infra.d1_rest import RestDatabase
 from review_triage.infra.http import httpx_post
 from review_triage.infra.llm import Post
+from review_triage.settings import Settings
 
 EXIT_OK = 0
 EXIT_STALE = 1
