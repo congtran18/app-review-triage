@@ -3,7 +3,6 @@ It proves the wiring, the per-isolate app cache, and per-app error isolation.
 It does not prove the live Cloudflare runtime, which is still unverified (see entry.py)."""
 
 import importlib
-import logging
 import sys
 import types
 from types import SimpleNamespace
@@ -13,7 +12,6 @@ import pytest
 from helpers import run
 
 from review_triage.infra.llm import ModelConfigError
-from review_triage.ingest.rss import FeedError
 
 
 @pytest.fixture
@@ -106,24 +104,6 @@ def test_worker_fetch_returns_status_and_text(entry, monkeypatch):
     assert value["headers"]["User-Agent"] == "app-review-triage/0.2"
 
 
-def test_scheduled_run_visits_every_app_even_when_one_fails(entry, monkeypatch, caplog):
-    calls: list[str] = []
-
-    async def fake_pipeline(target, deps, limits):
-        calls.append(target.app_id)
-        if target.app_id == "389801252":
-            raise FeedError("RSS page 1 returned HTTP 400")
-        return {"fetched": 0}
-
-    monkeypatch.setattr(entry, "run_pipeline", fake_pipeline)
-    worker = entry.Default(None, make_env())
-    with caplog.at_level(logging.ERROR, logger="review_triage"):
-        run(worker.scheduled(None, make_env(), None))
-
-    assert calls == ["389801252", "111111111"]
-    assert "389801252" in caplog.text and "FeedError" in caplog.text
-
-
 def test_complete_for_gemini_needs_the_secret(entry):
     with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         entry._complete_for(make_env(GEMINI_API_KEY=""))
@@ -169,20 +149,6 @@ def test_worker_post_sends_method_headers_and_body(entry, monkeypatch):
     _, value, converter = seen["options"]
     assert value == {"method": "POST", "headers": {"h": "1"}, "body": "B"}
     assert converter is not None
-
-
-def test_scheduled_run_is_skipped_with_a_logged_reason_when_the_key_is_missing(entry, monkeypatch, caplog):
-    calls: list[str] = []
-
-    async def fake_pipeline(target, deps, limits):
-        calls.append(target.app_id)
-        return {}
-
-    monkeypatch.setattr(entry, "run_pipeline", fake_pipeline)
-    with caplog.at_level(logging.ERROR, logger="review_triage"):
-        run(entry.Default(None, make_env()).scheduled(None, make_env(GEMINI_API_KEY=""), None))
-    assert calls == []
-    assert "GEMINI_API_KEY" in caplog.text
 
 
 def test_the_app_still_builds_when_the_key_is_missing(entry):

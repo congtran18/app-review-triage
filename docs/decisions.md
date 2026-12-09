@@ -13,6 +13,7 @@ was run against the real thing. Everything else is an assumption to confirm on d
 
 ## ADR-2: one scheduled invocation runs every app
 
+- **Status (2026-12-09):** superseded for the schedule by ADR-12. The Worker has no cron now. The measurements below stay as the record of why a Worker-side loop was risky.
 - **Decision:** the cron handler loops over all apps in `APPS`, one after another.
 - **Why:** simplest code, one trigger, and the free plan allows only 5 cron triggers per account
   ([Cloudflare limits](https://developers.cloudflare.com/workers/platform/limits/)).
@@ -122,7 +123,27 @@ Queues option, which keeps the free plan.
   2. Run the ingest step on a schedule from a machine that can reach the feed, and write rows to D1 through the
      Cloudflare API. Cost: more code, and the pipeline splits in two.
   3. Accept the limit and use the app only for manual runs from a machine that can reach the feed. Cost: no automation.
-- **Next Action:** choose an option. Option 1 is the smallest change if a VPS is already available.
+- **Decision (2026-12-09):** option 2, built as ADR-12. Option 1 stays available if the feed starts refusing GitHub runners too.
+- **Next Action:** none for this ADR. ADR-12 lists the next actions for the ingest job.
+
+## ADR-12: scheduled ingest runs on GitHub Actions and writes to D1 over REST
+
+- **Decision (2026-12-09):** `.github/workflows/ingest.yml` runs `python -m review_triage.runner` every 6 hours at minute 23. The runner runs the same pipeline as `POST /api/run`. It reaches D1 through `RestDatabase` (`infra/d1_rest.py`), which has the binding's method surface, so `D1Store` and its contract tests do not change. The Worker has no cron. It serves the page and the digest.
+- **Why:** the feed answered a GitHub runner with HTTP 200 (probe run 48215002505) and refused the Worker with 403 (ADR-11). Standard runners in public repositories are free, per [GitHub's billing docs](https://docs.github.com/en/billing/concepts/product-billing/github-actions), read 2026-12-09. Removing the Worker cron also removes the scheduled CPU risk in ADR-2.
+
+| Option | Fixes the 403 | Cost | Unknowns | Next Action |
+|---|---|---|---|---|
+| Worker push endpoint: the runner POSTs fetched JSON to the Worker | Yes | Still a Worker run per app, and the Gemini call would run on the Worker too | Gemini from the Worker and CPU under Pyodide, both unverified | Rejected: puts the unverified part on the tightest limit |
+| VPS proxy (ADR-11, option 1) | Yes | A server to run and patch | Its IP may be refused as well | Keep as the fallback |
+| GitHub Actions and D1 REST (chosen) | Yes | One API token secret, and a second path to D1 | REST parameter types (see Risks) | Run once with `workflow_dispatch`, then check the `runs` row |
+
+- **Risks:**
+  - Apple may refuse GitHub's address range later. One 200 is one observation, not a guarantee.
+  - GitHub can delay or drop scheduled runs under load. A public repo also disables schedules after 60 days with no repository activity ([GitHub docs](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)). Re-enable the workflow in the Actions tab when that happens. The `runs` table shows the gap.
+  - The REST reference types `params` as strings. The adapter sends numbers and null as JSON values. This is unverified until the first run. A rejected type fails the run with an error code and writes nothing.
+  - The API token can write to D1. Scope it to the one account, with D1 Write only, and keep it only in Actions secrets.
+  - The Gemini key is now in an Actions secret as well as the Worker secret. A rotation needs both.
+- **Next Action:** create the scoped API token, set the secrets and variables listed in the README, then run `gh workflow run ingest.yml` and check the run and the `runs` table.
 
 ## Open items that need a decision, not code
 
@@ -131,6 +152,6 @@ Queues option, which keeps the free plan.
 | Edited reviews are never refreshed | A fixed complaint stays in the digest | Decide: refresh and reclassify when `updatedAt` changes? |
 | Minimum reviews per theme | One review can look like a trend | Decide the threshold (suggestion: 2) |
 | Digest window | Brief says weekly, code uses the latest classified reviews | Decide the window |
-| Free plan vs Paid | Decided: Free, measured. Free gives 10 ms CPU per invocation | Deploy, then count `exceededCpu` outcomes for a week. If they appear, switch to Paid or split the apps (ADR-2) |
+| Free plan vs Paid | Decided: Free, measured. Free gives 10 ms CPU per invocation. The Worker has no cron now (ADR-12), so exceededCpu can only come from page, digest and manual run requests | Deploy, then count `exceededCpu` outcomes for a week. If they appear, switch to Paid or split the work (ADR-2) |
 | Model provider | Gemini is the default (`gemini-3.5-flash-lite`), chosen on 9 live reviews. Workers AI stays as `LLM_PROVIDER=workers_ai`. Accuracy per category is not measured | Hand-label about 150 reviews and report per-category precision and recall. Check quota and billing in AI Studio |
 | Apple RSS terms | The feed is undocumented | Read the terms before a public repo or production use |

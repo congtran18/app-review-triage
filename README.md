@@ -2,7 +2,7 @@
 
 Classifies public App Store reviews with an LLM, then builds a digest where **every theme must quote a review verbatim**. A theme whose quote does not match the stored text is dropped and reported as dropped. It is never shown.
 
-Python 3.12, FastAPI, and Cloudflare Python Workers (Free plan target). Storage is D1. Classification uses Workers AI. A cron runs every 6 hours.
+Python 3.12, FastAPI, and Cloudflare Python Workers (Free plan target). Storage is D1. Classification uses Gemini (Workers AI is the alternative). Ingest runs every 6 hours on GitHub Actions, and the Worker serves the page and the digest (ADR-12).
 
 ## What it does
 
@@ -10,7 +10,7 @@ Python 3.12, FastAPI, and Cloudflare Python Workers (Free plan target). Storage 
 2. **Classify.** Each new review gets a category (`bug`, `feature_request`, `praise`, `complaint`, `other`) and a severity from 1 to 3. Output that is not valid JSON, or has an unknown value, is rejected. The review is marked `unclassified`, so it is not paid for again. Transport errors leave the review pending for the next run.
 3. **Digest.** Actionable reviews (bug, complaint, feature request) are grouped into up to 5 themes. The verifier checks that each theme cites review IDs that exist, that the quote comes from one of those reviews, and that the quote appears verbatim after normalizing quotes and whitespace. If no theme passes, nothing is saved.
 4. **Serve.** `GET /api/digest?app=...&country=...` returns the latest verified digest. `GET /` shows it. Every response carries a Content-Security-Policy and related security headers.
-5. **Run log.** Each run writes one row to `runs`, successful or failed, with its counts or the error type. A feed failure returns HTTP 502 from `POST /api/run`.
+5. **Run log.** Each run writes one row to `runs`, successful or failed, with its counts or the error type. A feed failure returns HTTP 502 from `POST /api/run`. The scheduled run on GitHub Actions writes the same rows through the REST API.
 
 ## Layout
 
@@ -20,12 +20,15 @@ src/review_triage/
   domain/            pure logic, no I/O: classify, digest rules, text helpers
   ingest/rss.py      Apple RSS parsing and paging (transport injected)
   infra/store.py     MemoryStore (tests) and D1Store (Cloudflare)
-  infra/llm.py       Workers AI adapter
+  infra/d1_rest.py   the same D1 calls over the REST API, for the ingest job
+  infra/llm.py       Gemini and Workers AI adapters
   app/               pipeline, app allowlist, bearer-token check
   api.py             FastAPI routes, auth, error shape
   entry.py           Cloudflare Python Worker entry point
+  runner.py          scheduled ingest entry point, run by GitHub Actions
   web/page.py        the single HTML page
 migrations/          D1 schema as numbered migrations, applied in order
+.github/workflows/  ci.yml (checks on every push), ingest.yml (the 6-hour ingest)
 tests/               pytest, mirrors the layout above, plus contract tests that run one check set on MemoryStore and on SQLite
 scripts/smoke_rss.py live check against the real feed
 ```
@@ -33,7 +36,7 @@ scripts/smoke_rss.py live check against the real feed
 ## Known limits
 
 - **Feed depth.** The feed gives at most about 500 recent reviews per app and country. A busy app that gets more than that between two runs (every 6 hours) loses the older ones.
-- **CPU.** The free plan allows 10 ms of CPU per invocation, cron included. Our steady run measured 15–21 ms on CPython, so the scheduled run will probably hit the limit on Free. ADR-2 in `docs/decisions.md` lists the options.
+- **CPU.** The free plan allows 10 ms of CPU per invocation. The Worker has no cron now (ADR-12), so the limit applies to page, digest, and manual run requests. The scheduled ingest runs on GitHub Actions. ADR-2 keeps the measurements of the old Worker cron: 15–21 ms on CPython, so it would probably have hit the Free limit.
 - **Free-tier data use.** Google's terms say unpaid services may use prompts and responses to improve products, and human reviewers may read them. Review text is public, but do not send anything private through a free key. Whether a key on a billed project is covered by the paid-tier rule is not settled in the terms read so far. Check the current terms before relying on it.
 - **Untrusted input.** Review text reaches the model. The prompts say so, and the verifier checks quotes, titles, and categories. That reduces prompt-injection risk. It does not remove it, so a theme title is a model's wording and not a fact.
 - **Verbatim is not accurate.** A quote can be exact and still be one review out of a hundred. The digest does not yet require a minimum number of reviews per theme.
@@ -47,7 +50,7 @@ uv sync --locked --extra dev
 .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
 ```
 
-165 tests pass. Coverage of `src/review_triage` is 100% for lines and branches, and the run fails below that (`fail_under` in `pyproject.toml`). `.github/workflows/ci.yml` runs the same checks on every push from the lock file. The tests cover URL building, parsing of a real feed sample, paging limits, retries, early stop, failure behavior, classification parsing, quote verification, the pipeline with a stub model, the D1 store against a fake binding, the Worker entry point against stubbed runtime modules, the allowlist, the token check, and the HTTP routes. Ruff and mypy (strict) pass on `src`.
+208 tests pass. Coverage of `src/review_triage` is 100% for lines and branches, and the run fails below that (`fail_under` in `pyproject.toml`). `.github/workflows/ci.yml` runs the same checks on every push from the lock file. The tests cover URL building, parsing of a real feed sample, paging limits, retries, early stop, failure behavior, classification parsing, quote verification, the pipeline with a stub model, the D1 store against a fake binding, the D1 REST binding against the same SQLite schema, the ingest job end to end with fakes, the Worker entry point against stubbed runtime modules, the Worker and ingest workflow settings agreeing, the allowlist, the token check, and the HTTP routes. Ruff and mypy (strict) pass on `src`.
 
 ## Check the live feed
 
@@ -57,32 +60,68 @@ uv sync --locked --extra dev
 
 This fetches the real feed and runs the full pipeline on the live reviews. The model is a deterministic stub, so the output shows the verifier on real text, not model quality.
 
-## Deploy on Cloudflare (not yet done)
+## Deploy
 
-Requires a Cloudflare account and Wrangler.
+Two parts share one D1 database. The Worker serves the page and the digest. GitHub Actions runs the ingest every 6 hours (ADR-12).
+
+Status on 2026-12-09: the Worker is deployed, D1 is migrated, and the digest route answers. The ingest job is in the repo but has no secrets yet, so it has not run.
+
+### 1. Worker
+
+Wrangler is pinned to 4.64.0 because the local Node is 22.11, and newer Wrangler needs Node 22.12 or later.
 
 ```bash
-npx wrangler login
-npx wrangler d1 create app-review-triage        # paste the database_id into wrangler.toml
-npx wrangler d1 migrations apply app-review-triage --remote
-npx wrangler secret put RUN_TOKEN               # used by POST /api/run
-npx wrangler secret put GEMINI_API_KEY         # the AI Studio key for the model
-npx wrangler deploy
+npx -y wrangler@4.64.0 login
+npx -y wrangler@4.64.0 d1 migrations apply app-review-triage --remote
+npx -y wrangler@4.64.0 secret put RUN_TOKEN       # bearer token for POST /api/run
+npx -y wrangler@4.64.0 secret put GEMINI_API_KEY  # AI Studio key, used only by POST /api/run
+uvx --from workers-py pywrangler deploy
 ```
 
-Trigger a run by hand: `curl -X POST -H "Authorization: Bearer $RUN_TOKEN" "https://<worker>/api/run?app=389801252&country=us"`.
+`POST /api/run` on the deployed Worker answers 502 `review feed unavailable`, because Apple refuses the Worker (ADR-11). Use it only after the feed path changes. The scheduled run does not depend on it.
 
-A healthy first run answers 200 with `classified` above 0. A 503 `model unavailable` means `AI_MODEL` is not a live model id. The `runs` table shows the error type for every failed run.
+### 2. Ingest on GitHub Actions
+
+The repo is public, so standard runners are free. Set these once. The account id comes from `npx -y wrangler@4.64.0 whoami`.
+
+```bash
+gh variable set CF_ACCOUNT_ID --body "<account id>"
+gh variable set CF_D1_DATABASE_ID --body "451bd718-767b-4a10-a0e3-5f359ad22f3f"
+gh secret set GEMINI_API_KEY        # paste when prompted
+gh secret set CF_API_TOKEN          # paste when prompted; see below
+```
+
+Create `CF_API_TOKEN` in the Cloudflare dashboard under My Profile, API Tokens, Create Token, Custom token. Give it the D1 Write permission (the REST docs name it `D1 Write`; the dashboard may label it Edit) on the one account that owns the database. Paste it straight into `gh secret set` in your own terminal, so it does not pass through a chat or a shell history.
+
+Then start a run and watch it:
+
+```bash
+gh workflow run ingest.yml
+gh run watch
+```
+
+The `APPS`, `CLASSIFY_BATCH`, and `GEMINI_MODEL` values live in both `wrangler.toml` and `.github/workflows/ingest.yml`. Change them in both places. `tests/test_config_sync.py` fails the build if they differ.
+
+### 3. Check
+
+```bash
+curl "https://<worker>/api/digest?app=389801252&country=us"
+```
+
+Before the first successful ingest this returns `{"digest": null}`. After it, the response holds the latest verified digest. A failed run shows its error type in the `runs` table and in the Actions log. Only the error type is logged, never the response body.
+
+On the Workers AI path (`LLM_PROVIDER=workers_ai`), a 503 `model unavailable` usually means `AI_MODEL` is not a live model id. On the Gemini path, it means the model gave no usable answer on every attempt.
 
 ## Not verified yet
 
 - **Migrations.** `wrangler d1 migrations apply` is the documented Wrangler flow. Confirm the command and its `--remote` flag on the first deploy. The SQL itself runs on SQLite in the contract tests, which is a stand-in for D1.
-- **Cloudflare deploy.** `entry.py` and `wrangler.toml` follow Cloudflare's Python Workers docs but have not run on the platform. The import names, the fetch response API, and the D1 and AI binding calls in `D1Store` and `workers_ai_complete` are unverified until a first deploy. The tests for `entry.py`, `D1Store`, and `workers_ai_complete` use stubs and fakes, so they prove the wiring and the error handling, not the live binding.
+- **Cloudflare deploy.** The Worker is deployed. The digest route reads D1 through the binding and returns `null` before the first run. Not yet verified on the platform: the write path through the binding, the Gemini call from the Worker, and `POST /api/run`. The tests for `entry.py`, `D1Store`, and `workers_ai_complete` use stubs and fakes, so they prove the wiring and the error handling, not the live binding.
+- **Ingest on GitHub Actions.** Not run yet. Unverified until the first run: the REST parameter types (ADR-12), the Actions secrets and variables, and whether Apple keeps answering GitHub runners. GitHub can delay or drop scheduled runs, and it disables schedules on a public repo after 60 days with no activity.
 - **Pydantic on Pyodide.** Pydantic comes in through FastAPI (not pinned directly), and it includes compiled code. Confirm that the pinned version loads in the Python Workers runtime. If it does not, run the same app on a VPS with uvicorn.
 - **Model.** The default provider is Gemini through the Interactions API, with the key in the `GEMINI_API_KEY` secret. The model is `gemini-3.5-flash-lite`. On 9 live reviews on 2026-12-09 it returned valid JSON for 9 of 9, with a 0.8 s mean. Two larger models did not return usable output in the same run (ADR-10). Accuracy per category is not measured yet. Hand-label a sample before trusting a category. `LLM_PROVIDER=workers_ai` switches to Workers AI with no key.
 - **Accuracy.** No labeled set exists yet. Hand-label about 200 reviews and report precision and recall per category before claiming any accuracy number.
 - **Limits.** Workers Free allows 10 ms of CPU per invocation (see Known limits). Gemini free-tier quotas per model are not in Google's public docs, so read them in AI Studio. At the current settings one app makes about 84 model requests a day. Each run is capped by `classify_batch` and `digest_max_reviews`.
-- **Apple feed.** Checked live on 2026-12-08 for app 389801252 (US): `scripts/smoke_rss.py` fetched 500 reviews across 10 pages and the verifier kept 2 quotes and dropped 1 paraphrase. The feed is public but not a documented API, so it can change without notice.
+- **Apple feed.** Checked live on 2026-12-08 for app 389801252 (US): `scripts/smoke_rss.py` fetched 500 reviews across 10 pages and the verifier kept 2 quotes and dropped 1 paraphrase. On 2026-12-09 the Worker got HTTP 403 and a GitHub runner got HTTP 200 for the same URL (ADR-11). The feed is public but not a documented API, so it can change without notice.
 - **Not legal, medical, or financial advice.** It summarizes public reviews only.
 
 ## License

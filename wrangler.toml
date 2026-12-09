@@ -17,11 +17,11 @@ binding = "DB"
 database_name = "app-review-triage"
 database_id = "451bd718-767b-4a10-a0e3-5f359ad22f3f"
 
-[triggers]
-crons = ["0 */6 * * *"]
+# No cron trigger. Scheduled ingest runs on GitHub Actions (.github/workflows/ingest.yml, ADR-12).
 
 [vars]
 # Allowlist of "appId:country". Replace with the apps you want to track.
+# The ingest workflow sets the same value. tests/test_config_sync.py fails if the two drift.
 APPS = "389801252:us"
 # Llama 3.1 8B instruct is on the May 30, 2026 deprecation list. Llama 3.2 3B is not on that list.
 # Neither the catalog nor the pricing page confirms it is live, so the first run must confirm it.

@@ -4,22 +4,20 @@ UNVERIFIED on the live platform. The structure follows Cloudflare's Python Worke
 (WorkerEntrypoint, asgi, env bindings). Before the first deploy, confirm the import names and the
 fetch response API against https://developers.cloudflare.com/workers/languages/python/
 
-Scheduled runs go through the apps one after another, so they share one subrequest budget in a known order.
-A failure in one app is logged and does not stop the next app."""
+The Worker has no cron. Scheduled ingest runs on GitHub Actions (runner.py, ADR-12), because Apple's feed
+refuses requests from the Worker (ADR-11). The Worker serves the page and the digest.
+POST /api/run stays as a manual path."""
 
-import logging
 from collections.abc import Callable
 from typing import Any
 
 from workers import WorkerEntrypoint, asgi  # provided by the Python Workers runtime
 
 from review_triage.api import Settings, create_app
-from review_triage.app.pipeline import Deps, Target, run_pipeline
 from review_triage.config import USER_AGENT
 from review_triage.infra.llm import Complete, ModelConfigError, gemini_complete, workers_ai_complete
 from review_triage.infra.store import D1Store
 
-_LOG = logging.getLogger("review_triage")
 _VARS = ("APPS", "RUN_TOKEN", "CLASSIFY_BATCH", "AI_MODEL")
 
 # One FastAPI app per isolate. Bindings do not change while an isolate lives, so rebuilding the app for every
@@ -115,22 +113,3 @@ async def worker_post(url: str, headers: dict[str, str], body: str) -> tuple[int
 class Default(WorkerEntrypoint):  # type: ignore[misc]  # the Workers SDK ships no type stubs, so its base is Any
     async def fetch(self, request: Any) -> Any:
         return await asgi.fetch(_app_for(self.env), request, self.env)
-
-    async def scheduled(self, controller: Any, env: Any, ctx: Any) -> None:
-        settings = _settings(env)
-        try:
-            complete = _complete_for(env)
-        except ValueError as exc:
-            # A bad provider setting affects every app equally, so none can run.
-            # The message names a setting, never a value.
-            _LOG.error("scheduled runs skipped: %s", exc)
-            return
-        store = D1Store(env.DB)
-        for ref in settings.apps:
-            try:
-                await run_pipeline(
-                    Target(ref.app_id, ref.country), Deps(store, worker_fetch, complete), settings.limits
-                )
-            except Exception as exc:
-                # Log the type only, the same rule the HTTP layer follows. The other apps still run.
-                _LOG.error("scheduled run failed for app %s (%s): %s", ref.app_id, ref.country, type(exc).__name__)

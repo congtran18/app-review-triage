@@ -1,0 +1,44 @@
+name: ingest
+
+# Scheduled ingest: fetch the Apple feed, classify new reviews, save a digest. The Worker serves the results.
+# Apple's feed refuses the Worker (ADR-11), so the job runs here. Scheduled runs can be delayed under load, so the
+# minute is off the hour (GitHub's docs name the start of each hour as the busiest time).
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ingest
+  cancel-in-progress: false # a run in progress finishes; the next one waits its turn
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Must match wrangler.toml. tests/test_config_sync.py fails if they drift.
+      APPS: "389801252:us"
+      CLASSIFY_BATCH: "20"
+      GEMINI_MODEL: gemini-3.5-flash-lite
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+          enable-cache: true
+      - name: Install from the lock file
+        run: uv sync --locked --extra local
+      - name: Ingest, classify, digest
+        run: uv run --no-sync python -m review_triage.runner
+        env:
+          CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CF_D1_DATABASE_ID: ${{ vars.CF_D1_DATABASE_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

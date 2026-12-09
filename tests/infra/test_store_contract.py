@@ -1,22 +1,28 @@
-"""One set of behavior checks, run against MemoryStore and against D1Store on SQLite with the real migration.
+"""One set of behavior checks, run against MemoryStore and against D1Store on SQLite with the real migration,
+both through the Worker binding shape and through the REST binding that the ingest job uses.
 If the two stores disagree, a test here fails. That is the point of the contract."""
 
 import sqlite3
 
 import pytest
 from helpers import review, run
-from sqlite_d1 import new_sqlite_db
+from sqlite_d1 import new_sqlite_db, rest_fake
 
+from review_triage.infra.d1_rest import RestDatabase
 from review_triage.infra.store import D1Store, MemoryStore
 
 APP = "389801252"
 
 
-@pytest.fixture(params=["memory", "sqlite"])
+@pytest.fixture(params=["memory", "sqlite", "rest"])
 def store(request: pytest.FixtureRequest) -> MemoryStore | D1Store:
     if request.param == "memory":
         return MemoryStore()
-    return D1Store(new_sqlite_db())
+    db = new_sqlite_db()
+    if request.param == "sqlite":
+        return D1Store(db)
+    # The same SQL, sent through the REST binding to the same SQLite database.
+    return D1Store(RestDatabase("acct", "db-id", "token", rest_fake(db, "token")))
 
 
 def ids(rows: list[dict]) -> list[str]:
