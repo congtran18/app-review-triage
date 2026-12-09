@@ -18,6 +18,7 @@ from ..domain.classify import build_classify_messages, parse_classification
 from ..domain.digest import build_digest_messages, parse_digest, verify_digest
 from ..infra.llm import Complete, ModelConfigError
 from ..infra.store import ReviewStore
+from ..ingest.appinfo import fetch_app_info
 from ..ingest.rss import Fetch, Pacing, fetch_all_reviews
 
 # Stop classifying after this many transport errors in one run, so a dead model does not burn the budget.
@@ -154,8 +155,10 @@ async def _build_digest(
     created_at: str,
     has_news: bool,
 ) -> dict[str, Any]:
-    # A digest that failed earlier must not wait for new reviews. Rebuild whenever none exists yet.
-    if not has_news and await deps.store.latest_digest(target.app_id, target.country) is not None:
+    # A digest that failed earlier must not wait for new reviews. A digest saved before the app name existed is
+    # rebuilt once. The "app" key is stored even when the lookup failed (as null), so that case does not repeat.
+    latest = await deps.store.latest_digest(target.app_id, target.country)
+    if not has_news and latest is not None and "app" in latest["payload"]:
         return _skip("nothing new since the last digest")
     actionable = await _select_actionable(target, deps, limits)
     if len(actionable) < limits.digest_min_reviews:
@@ -176,7 +179,9 @@ async def _build_digest(
     verified = verify_digest(parsed.value, {str(r["id"]): r for r in actionable})
     if not verified["themes"]:
         return {"skipped": "no theme passed verification", "dropped": len(verified["dropped"])}
-    return await _persist_digest(target, deps, verified, len(actionable), created_at)
+    app_info = await fetch_app_info(target.app_id, target.country, deps.fetch)
+    details = {"reviewCount": len(actionable), "app": app_info}
+    return await _persist_digest(target, deps, verified, created_at, details)
 
 
 async def _select_actionable(target: Target, deps: Deps, limits: Limits) -> list[dict[str, Any]]:
@@ -188,14 +193,19 @@ async def _persist_digest(
     target: Target,
     deps: Deps,
     verified: dict[str, Any],
-    review_count: int,
     created_at: str,
+    details: dict[str, Any],
 ) -> dict[str, Any]:
+    # details carries reviewCount and app (the name from the lookup, or None).
     payload = {
         "appId": target.app_id,
         "country": target.country,
         "createdAt": created_at,
-        "payload": {"themes": verified["themes"], "dropped": verified["dropped"], "reviewCount": review_count},
+        "payload": {
+            "themes": verified["themes"],
+            "dropped": verified["dropped"],
+            **details,
+        },
         "kept": len(verified["themes"]),
         "dropped": len(verified["dropped"]),
     }
@@ -204,7 +214,7 @@ async def _persist_digest(
         "createdAt": created_at,
         "kept": payload["kept"],
         "dropped": payload["dropped"],
-        "reviewCount": review_count,
+        "reviewCount": details["reviewCount"],
     }
 
 

@@ -81,6 +81,8 @@ def paged_fetch(pages: list[list[dict[str, Any]]], visits: list[int] | None = No
     """Fake transport. Page N (1-based) returns the Nth list; later pages return HTTP 400 like the real feed."""
 
     async def fetch(url: str) -> tuple[int, str]:
+        if "itunes.apple.com/lookup" in url:
+            return 200, '{"resultCount":1,"results":[{"trackName":"Test App","sellerName":"Test Seller"}]}'
         page = int(url.split("page=")[1].split("/", maxsplit=1)[0])
         if visits is not None:
             visits.append(page)

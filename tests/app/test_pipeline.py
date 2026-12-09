@@ -239,3 +239,43 @@ def test_classify_calls_are_paused_between_reviews_not_before_the_first():
     run(run_pipeline(Target(APP, "us"), deps, replace(LIMITS_TEST, classify_interval_s=2.5), now=lambda: "T1"))
     # Four reviews are classified, so three pauses sit between them.
     assert pauses.count(2.5) == 3
+
+
+def test_the_digest_stores_the_app_name_from_the_lookup():
+    store = MemoryStore()
+    pipeline(store)
+    assert store.digests[-1]["payload"]["app"] == {
+        "name": "Test App",
+        "seller": "Test Seller",
+        "rating": None,
+        "ratingCount": None,
+    }
+
+
+def test_a_failed_lookup_stores_a_null_app_and_the_run_still_succeeds():
+    store = MemoryStore()
+    feed = paged_fetch(PAGES)
+
+    async def no_lookup(url):
+        if "itunes.apple.com/lookup" in url:
+            return 503, ""
+        return await feed(url)
+
+    deps = Deps(store=store, fetch=no_lookup, complete=StubModel())
+    res = run(run_pipeline(Target(APP, "us"), deps, LIMITS_TEST, now=lambda: "T1"))
+    assert store.digests[-1]["payload"]["app"] is None
+    assert res["digest"]["kept"] >= 1
+
+
+def test_a_digest_saved_before_app_names_is_rebuilt_once_when_nothing_is_new():
+    store = MemoryStore()
+    pipeline(store)
+    del store.digests[-1]["payload"]["app"]  # what a digest saved before this change looks like
+    res, _model = pipeline(store)  # same feed, so nothing new
+    assert res["newReviews"] == 0
+    assert "skipped" not in res["digest"]
+    assert store.digests[-1]["payload"]["app"]["name"] == "Test App"
+
+    # The rebuilt digest now carries "app", so the next run with nothing new skips the model again.
+    res_again, _ = pipeline(store)
+    assert res_again["digest"] == {"skipped": "nothing new since the last digest"}

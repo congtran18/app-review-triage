@@ -55,7 +55,14 @@ PAGE = """<!doctype html>
   .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 28px; }
   .eyebrow { margin: 0 0 6px; color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
   h1 { margin: 0; font-size: clamp(1.6rem, 1.2rem + 1.4vw, 2.2rem); line-height: 1.15; letter-spacing: -.02em; }
+  .app-meta { margin: 6px 0 0; color: var(--text); font-weight: 500; }
   .sub { margin: 8px 0 0; color: var(--muted); }
+  .share-row { display: flex; align-items: center; gap: 10px; margin-top: 14px; color: var(--muted); font-size: 14px; }
+  progress.share { flex: 1; height: 8px; min-width: 0; appearance: none; -webkit-appearance: none; border: 0; border-radius: 999px; overflow: hidden; background: var(--surface-2); }
+  progress.share::-webkit-progress-bar { background: var(--surface-2); border-radius: 999px; }
+  progress.share::-webkit-progress-value { background: var(--c); border-radius: 999px; }
+  progress.share::-moz-progress-bar { background: var(--c); border-radius: 999px; }
+  .share-pct { min-width: 4.5em; text-align: right; font-variant-numeric: tabular-nums; }
   .pill {
     margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface);
     color: var(--muted); font: 600 13px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap;
@@ -138,8 +145,9 @@ PAGE = """<!doctype html>
 <div class="wrap">
   <header class="top">
     <div>
-      <p class="eyebrow">App Store reviews</p>
-      <h1>App Review Triage</h1>
+      <p class="eyebrow">Digest &middot; App Store reviews</p>
+      <h1 id="title">App Review Triage</h1>
+      <p class="app-meta" id="appmeta" hidden></p>
       <p class="sub" id="sub" role="status">Loading the latest digest&hellip;</p>
     </div>
     <p class="pill" id="pill" hidden></p>
@@ -178,7 +186,8 @@ PAGE = """<!doctype html>
   const params = new URLSearchParams(location.search);
   const app = params.get('app') || '';
   const country = (params.get('country') || 'us').toLowerCase();
-  const state = { themes: [], filter: 'all' };
+  const state = { themes: [], filter: 'all', total: 0 };
+  const COUNT = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, className, text) => {
@@ -250,6 +259,17 @@ PAGE = """<!doctype html>
     head.appendChild(el('span', 'count', plural(theme.review_ids.length, 'review')));
     card.appendChild(head);
     card.appendChild(el('h2', 'theme-title', theme.title));
+    if (state.total > 0) {
+      const pct = Math.round((theme.review_ids.length / state.total) * 100);
+      const row = el('div', 'share-row');
+      const bar = el('progress', 'share');
+      bar.setAttribute('max', String(state.total));
+      bar.setAttribute('value', String(theme.review_ids.length));
+      bar.setAttribute('aria-label', 'Share of reviews considered');
+      row.appendChild(bar);
+      row.appendChild(el('span', 'share-pct', pct + '% of ' + plural(state.total, 'review')));
+      card.appendChild(row);
+    }
 
     const quote = el('blockquote');
     quote.appendChild(el('p', null, '“' + theme.quote.text + '”'));
@@ -288,8 +308,26 @@ PAGE = """<!doctype html>
     shown.forEach((t) => box.appendChild(themeCard(t)));
   }
 
+  // The name comes from the store lookup at build time. Without it, the page keeps the product name and the app id.
+  function showAppInfo(app) {
+    if (!app || !app.name) return;
+    $('title').textContent = app.name;
+    document.title = app.name + ' · App Review Triage';
+    const parts = [];
+    if (app.seller) parts.push(app.seller);
+    if (typeof app.rating === 'number') {
+      let text = 'Rated ' + app.rating.toFixed(1) + ' / 5';
+      if (typeof app.ratingCount === 'number') text += ' by ' + COUNT.format(app.ratingCount) + ' people';
+      parts.push(text);
+    }
+    $('appmeta').textContent = parts.join(' · ');
+    $('appmeta').hidden = parts.length === 0;
+  }
+
   function showDigest(digest) {
     state.themes = digest.payload.themes || [];
+    state.total = digest.payload.reviewCount || 0;
+    showAppInfo(digest.payload.app);
     state.filter = 'all';
     // The API timestamp has more fractional digits than some browsers accept, so keep whole seconds.
     const created = new Date(String(digest.createdAt).split('.')[0] + 'Z');
