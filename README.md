@@ -47,7 +47,7 @@ src/review_triage/
   infra/llm.py       Gemini adapter
   app/               pipeline, app allowlist
   api.py             FastAPI routes for the page and the digest, security headers, error shape
-  settings.py        APPS and CLASSIFY_BATCH from the environment, shared by the jobs and the Worker
+  settings.py        APPS and CLASSIFY_BATCH from the environment. The Worker reads APPS only
   entry.py           Cloudflare Python Worker entry point
   runner.py          scheduled ingest entry point, run by GitHub Actions
   watchdog.py        freshness check for the ingest, run by GitHub Actions every 6 hours

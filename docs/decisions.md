@@ -85,6 +85,8 @@ Queues option, which keeps the free plan.
 
 ## ADR-9: Gemini is the default provider, through the Interactions API
 
+> Partly superseded by ADR-16: the Worker no longer calls a model, and Workers AI is no longer wired.
+
 - **Decision:** classify and digest call `POST https://generativelanguage.googleapis.com/v1beta/interactions` with the key in the `GEMINI_API_KEY` secret, model `gemini-3.5-flash-lite`. `LLM_PROVIDER=workers_ai` switches to the Workers AI binding.
 - **Why:** the owner chose AI Studio. Google's docs recommend the Interactions API for new projects. A search summary says `generateContent` is still supported. Both read on 2026-12-09.
 - **Risks:**
@@ -110,6 +112,8 @@ Queues option, which keeps the free plan.
   before writing text. Not tested with a larger budget.
 
 ## ADR-11: Apple's RSS feed refuses requests from the Worker
+
+> Partly superseded by ADR-16: the manual `POST /api/run` route it describes was removed.
 
 - **Finding (2026-12-09):** `GET https://itunes.apple.com/.../customerreviews/...` returns HTTP 403 for the deployed
   Worker, with explicit `User-Agent` and `Accept` headers. The same URL works from a local machine (`smoke_rss.py`).
@@ -313,7 +317,7 @@ Queues option, which keeps the free plan.
 | Minimum reviews per theme | One review can look like a trend | Decide the threshold (suggestion: 2) |
 | Digest window | Brief says weekly, code uses the latest classified reviews | Decide the window |
 | Free plan vs Paid | Decided: Free, measured. Free gives 10 ms CPU per invocation. The Worker has no cron now (ADR-12), so exceededCpu can only come from page, digest and manual run requests | Deploy, then count `exceededCpu` outcomes for a week. If they appear, switch to Paid or split the work (ADR-2) |
-| Model provider | Gemini is the default (`gemini-3.5-flash-lite`), chosen on 9 live reviews. Workers AI stays as `LLM_PROVIDER=workers_ai`. Accuracy per category is not measured | Hand-label about 150 reviews and report per-category precision and recall. Check quota and billing in AI Studio |
+| Model provider | Gemini is the default (`gemini-3.5-flash-lite`), chosen on 9 live reviews. Workers AI was removed from the Worker (ADR-16). Accuracy per category is not measured | Hand-label about 150 reviews and report per-category precision and recall. Check quota and billing in AI Studio |
 | Apple RSS terms | The feed is undocumented | Read the terms before a public repo or production use |
 | Stuck `running` rows | A job killed mid-run leaves a `running` row. The 14 h freshness check still alarms, but the log does not name the row | Add a check for `running` rows older than 1 h if the alarm fires with no clear cause |
 | Failure email | GitHub emails the owner about failed runs only when notifications are on. Not verified from here | User: confirm in GitHub notification settings |

@@ -1,5 +1,5 @@
-"""Settings read from the environment. The ingest job and the watchdog read APPS and CLASSIFY_BATCH. The Worker reads
-APPS only, because it serves the page and the digest and never calls the model (ADR-16).
+"""Settings read from the environment. The ingest job reads APPS and CLASSIFY_BATCH. The watchdog and the Worker read
+APPS only. The Worker never calls the model (ADR-16).
 
 Kept apart from api.py so the scheduled jobs do not import the web layer."""
 
