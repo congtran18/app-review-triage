@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from review_triage.dispatch import CRON_TO_WORKFLOW
 from review_triage.runner import REQUIRED as INGEST_REQUIRED
 from review_triage.watchdog import REQUIRED as WATCHDOG_REQUIRED
 
@@ -46,8 +47,15 @@ def test_each_workflow_passes_every_setting_its_entry_point_requires(name):
         assert re.search(rf"^\s*{setting}:", text, re.MULTILINE), f"{setting} is not set in {name}"
 
 
-def test_the_worker_has_no_cron_trigger():
-    assert "triggers" not in _wrangler()
+def test_the_cron_triggers_match_the_dispatch_map():
+    # A cron that is not in the map does nothing, and a mapped workflow without its cron never starts on time.
+    assert set(_wrangler()["triggers"]["crons"]) == set(CRON_TO_WORKFLOW)
+
+
+@pytest.mark.parametrize("workflow", sorted(set(CRON_TO_WORKFLOW.values())))
+def test_every_dispatched_workflow_accepts_workflow_dispatch(workflow):
+    # The Cron Trigger starts the run through workflow_dispatch, so that trigger must stay in the file.
+    assert re.search(r"^\s*workflow_dispatch:", _workflow_text(workflow), re.MULTILINE), workflow
 
 
 def test_the_worker_config_holds_only_the_allowlist_and_the_database():

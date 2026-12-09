@@ -61,3 +61,31 @@ def test_the_allowlist_comes_from_apps_and_nothing_else(entry):
     app = entry._app_for(SimpleNamespace(DB=object()))
     res = TestClient(app).get("/api/digest", params={"app": "389801252", "country": "us"})
     assert res.status_code == 403
+
+
+def test_scheduled_passes_the_cron_and_the_dispatch_token_to_the_dispatcher(entry, monkeypatch):
+    seen: dict[str, Any] = {}
+
+    async def record(cron, token, post):
+        seen.update(cron=cron, token=token, post=post)
+        return {"action": "dispatched"}
+
+    monkeypatch.setattr(entry, "dispatch_for_cron", record)
+    env = make_env(GITHUB_DISPATCH_TOKEN="pat-for-tests")
+    run(entry.Default(None, env).scheduled(SimpleNamespace(cron="23 */6 * * *"), env, None))
+    assert seen["cron"] == "23 */6 * * *"
+    assert seen["token"] == "pat-for-tests"  # noqa: S105 - fake token, only checked for identity
+    assert seen["post"] is entry.workers_post
+
+
+def test_scheduled_without_a_token_hands_the_dispatcher_none_so_it_fails_loudly(entry, monkeypatch):
+    seen: dict[str, Any] = {}
+
+    async def record(cron, token, post):
+        seen["token"] = token
+        return {}
+
+    monkeypatch.setattr(entry, "dispatch_for_cron", record)
+    env = make_env()  # no GITHUB_DISPATCH_TOKEN binding at all
+    run(entry.Default(None, env).scheduled(SimpleNamespace(cron="41 */6 * * *"), env, None))
+    assert seen["token"] is None

@@ -1,5 +1,6 @@
-# Cloudflare Python Worker. Deploy steps are in README.md. Nothing secret lives in this file, and the Worker holds
-# no secrets (ADR-16). It serves the page and the digest. The scheduled ingest runs on GitHub Actions (ADR-12).
+# Cloudflare Python Worker. Deploy steps are in README.md. Nothing secret lives in this file. The Worker serves the
+# page and the digest, and its Cron Triggers start the scheduled runs on GitHub Actions (ADR-12, ADR-18). Its one
+# secret, GITHUB_DISPATCH_TOKEN, is set with `wrangler secret put` and is not in this file.
 name = "app-review-triage"
 main = "src/entry.py"
 compatibility_date = "2026-12-01"
@@ -13,7 +14,10 @@ binding = "DB"
 database_name = "app-review-triage"
 database_id = "451bd718-767b-4a10-a0e3-5f359ad22f3f"
 
-# No cron trigger. Scheduled ingest runs on GitHub Actions (.github/workflows/ingest.yml, ADR-12).
+# Each expression maps to one workflow in src/review_triage/dispatch.py (CRON_TO_WORKFLOW).
+# tests/test_config_sync.py fails if these drift from that map.
+[triggers]
+crons = ["23 */6 * * *", "41 */6 * * *"]
 
 [vars]
 # Allowlist of "appId:country". The ingest and watchdog workflows set the same value.
