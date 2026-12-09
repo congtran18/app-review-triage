@@ -35,6 +35,8 @@ def test_first_run_stores_classifies_and_saves_a_verified_digest():
     res, model = pipeline(store)
     assert res["fetched"] == 4
     assert res["newReviews"] == 4
+    # The feed label is 00:00 at UTC-7, so the stored value is the same instant in UTC.
+    assert res["newestFeedUpdated"] == "2026-12-03T07:00:00Z"
     assert res["classified"] == 4
     assert res["failed"] == 0
     assert model.classify_calls == 4

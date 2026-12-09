@@ -89,7 +89,15 @@ async def _run(target: Target, deps: Deps, limits: Limits, now: Callable[[], str
     classification = await _classify_batch(target, deps, limits)
     has_news = bool(fresh) or classification["classified"] + classification["failed"] > 0
     digest = await _build_digest(target, deps, limits, now(), has_news)
-    return {"fetched": len(fetched), "newReviews": len(fresh), **classification, "digest": digest}
+    # The newest review date the feed served. A feed that stops moving shows here, even while every run is green.
+    newest_feed = max((r["updatedAt"] for r in fetched if r.get("updatedAt")), default=None)
+    return {
+        "fetched": len(fetched),
+        "newReviews": len(fresh),
+        "newestFeedUpdated": newest_feed,
+        **classification,
+        "digest": digest,
+    }
 
 
 async def _stored_ids(target: Target, store: ReviewStore, reviews: list[dict[str, Any]]) -> set[str]:
