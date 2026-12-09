@@ -217,3 +217,9 @@ def test_model_failure_on_digest_logs_the_reason_and_skips(caplog):
     res, _ = pipeline(store, model=DownOnDigest())
     assert res["digest"] == {"skipped": "model error: RuntimeError"}
     assert "gemini returned HTTP 503 after retries" in caplog.text
+
+
+def test_a_transient_classify_error_is_logged_with_its_cause(caplog):
+    caplog.set_level(logging.WARNING, logger="review_triage")
+    pipeline(MemoryStore(), model=StubModel(transport_failures=1))
+    assert "classify call failed, review left pending: upstream timeout" in caplog.text

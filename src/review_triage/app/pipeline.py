@@ -122,7 +122,9 @@ async def _classify_one(review: dict[str, Any], deps: Deps, limits: Limits) -> d
     except ModelConfigError:
         # A bad key or model id does not fix itself, so stop the run rather than count it as transient.
         raise
-    except Exception:
+    except Exception as exc:
+        # The message is the adapter's own (HTTP status or a timeout), never a secret. It shows the cause in the log.
+        _LOG.warning("classify call failed, review left pending: %s", exc)
         return None
     parsed = parse_classification(raw)
     if parsed.ok:
