@@ -88,6 +88,11 @@ def _register_routes(app: FastAPI, settings: Settings, store_factory: Callable[[
         if not is_allowed(settings.apps, app_id, country):
             raise AppNotAllowedError(app_id)
 
+    @app.get("/favicon.ico")
+    async def favicon() -> Response:
+        # The browser asks for this on every visit. 204 ends the request, and the page needs no icon.
+        return Response(status_code=204)
+
     # HEAD is listed because FastAPI's @app.get does not answer it, and monitors often send HEAD.
     @app.api_route("/", methods=["GET", "HEAD"])
     async def index(app_id: Annotated[str, Query(alias="app")] = "") -> Response:

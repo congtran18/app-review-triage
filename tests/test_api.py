@@ -39,6 +39,12 @@ def test_head_gets_the_same_status_as_get_for_the_page_and_the_digest():
     assert client.head("/api/digest", params={"app": "111111111", "country": "us"}).status_code == 403
 
 
+def test_the_favicon_request_gets_an_empty_no_content_answer():
+    res = _client().get("/favicon.ico")
+    assert res.status_code == 204
+    assert res.content == b""
+
+
 def test_a_bare_index_with_an_empty_allowlist_serves_the_page_without_redirect():
     res = _client(apps="").get("/", follow_redirects=False)
     assert res.status_code == 200

@@ -11,7 +11,6 @@ PAGE = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>App Review Triage</title>
-<link rel="icon" href="data:,">
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   :root {
