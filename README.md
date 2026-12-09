@@ -2,7 +2,7 @@
 
 Classifies public App Store reviews with an LLM, then builds a digest where **every theme must quote a review verbatim**. A theme whose quote does not match the stored text is dropped and reported as dropped. It is never shown.
 
-Python 3.12, FastAPI, and Cloudflare Python Workers (Free plan target). Storage is D1. Classification uses Gemini, in the scheduled ingest job on GitHub Actions every 6 hours. The Worker serves the page and the digest and holds no secrets (ADR-12, ADR-16).
+Python 3.12, FastAPI, and Cloudflare Python Workers (Free plan target). Storage is D1. Classification uses Gemini, in the scheduled ingest job on GitHub Actions every 6 hours. The Worker serves the page and the digest. Its cron trigger starts the scheduled workflows through the GitHub API, and its only secret is a token that can dispatch them (ADR-12, ADR-16, ADR-18).
 
 ## At a glance
 
@@ -21,6 +21,8 @@ flowchart LR
   I -->|"classify, paced 4 s"| G
   I -->|"write over REST"| D
   W -->|"freshness and digest checks"| D
+  Wk -->|"cron every 6 h: workflow_dispatch"| I
+  Wk -->|"cron every 6 h: workflow_dispatch"| W
   U -->|"GET / and /api/digest"| Wk
   Wk -->|"D1 binding, read"| D
 ```
@@ -53,7 +55,7 @@ src/review_triage/
   watchdog.py        freshness check for the ingest, run by GitHub Actions every 6 hours
   web/page.py        the single HTML page
 migrations/          D1 schema as numbered migrations, applied in order
-.github/workflows/  ci.yml (checks, actionlint, and a Worker bundle dry run on pushes to main and on pull requests), ingest.yml (every 6 hours), watchdog.yml (every 6 hours), deploy.yml (after a green CI on main, off until AUTO_DEPLOY is set)
+.github/workflows/  ci.yml (checks, actionlint, and a Worker bundle dry run on pushes to main and on pull requests), ingest.yml (every 6 hours, started by the Worker's cron), watchdog.yml (every 6 hours, started by the Worker's cron and by a GitHub schedule), deploy.yml (after a green CI on main, off until AUTO_DEPLOY is set)
 tests/               pytest, mirrors the layout above, plus contract tests that run one check set on MemoryStore and on SQLite
 scripts/smoke_rss.py live check against the real feed
 ```
@@ -84,16 +86,17 @@ If billing is linked, the cost is small but not zero. About 125 calls a day, at 
 | `CF_API_TOKEN` | GitHub secret | D1 permission on the account | ingest, watchdog |
 | `GEMINI_API_KEY` | GitHub secret | AI Studio key | ingest |
 | `CF_DEPLOY_TOKEN` | GitHub secret | Workers Scripts Edit on the account | deploy |
+| `GITHUB_DISPATCH_TOKEN` | Worker secret | Fine-grained PAT on this repo, Actions: read and write, 90-day expiry | Worker cron (ADR-18) |
 
-The Worker holds no secrets (ADR-16). `tests/test_config_sync.py` fails the build if the `APPS` values differ between `wrangler.toml` and the workflows, and it fails if the Worker config gains a model or secret setting.
+The Worker holds one secret, `GITHUB_DISPATCH_TOKEN` (ADR-18), and no other (ADR-16). `tests/test_config_sync.py` fails the build if the `APPS` values differ between `wrangler.toml` and the workflows, and it fails if the Worker config gains a model or secret setting.
 
 ## Known limits
 
 - **Feed depth.** The feed gives at most about 500 recent reviews per app and country. A busy app that gets more than that between two runs (every 6 hours) loses the older ones.
-- **CPU.** The free plan allows 10 ms of CPU per invocation. The Worker has no cron now (ADR-12), so the limit applies to page and digest requests. The Worker has no write route (ADR-16). The scheduled ingest runs on GitHub Actions. ADR-2 keeps the measurements of the old Worker cron: 15–21 ms on CPython, so it would probably have hit the Free limit.
+- **CPU.** The free plan allows 10 ms of CPU per invocation. The limit applies to every invocation, including the cron handler, whose CPU is not measured yet. The Worker has no write route (ADR-16). The scheduled ingest runs on GitHub Actions. ADR-2 keeps the measurements of the old Worker cron: 15–21 ms on CPython, so it would probably have hit the Free limit.
 - **Free-tier data use.** Google's pricing page says free-tier usage may be used to improve products, and paid-tier usage is not. Human reviewers may read free-tier prompts and responses. Review text is public, but do not send anything private through a free key. Which rule applies to a key on a project with billing linked depends on that project's tier, so check the page for your tier (verified by search snippet on 2026-12-09, not by reading the full page).
 - **Untrusted input.** Review text reaches the model. The prompts say so, and the verifier checks quotes, titles, and categories. That reduces prompt-injection risk. It does not remove it, so a theme title is a model's wording and not a fact.
-- **Schedule.** GitHub runs the ingest every 6 hours. GitHub can delay or drop runs, and it disables schedules on a public repository after 60 days with no activity. The watchdog reports a gap longer than 14 hours in ingest runs, a feed with no review newer than 48 hours, or a latest successful run whose digest failed on a model error, as a failed run (ADR-13, ADR-14, ADR-15). It does not make the missing run happen.
+- **Schedule.** The Worker's cron starts the ingest and the watchdog every 6 hours through `workflow_dispatch` (ADR-18). A GitHub schedule remains on the watchdog as a backstop. GitHub can delay or drop scheduled runs, and it disables schedules on a public repository after 60 days with no activity. The watchdog reports a gap longer than 14 hours in ingest runs, a feed with no review newer than 48 hours, or a latest successful run whose digest failed on a model error, as a failed run (ADR-13, ADR-14, ADR-15). It does not make the missing run happen.
 - **Verbatim is not accurate.** A quote can be exact and still be one review out of a hundred. The digest does not yet require a minimum number of reviews per theme.
 
 ## Run the tests (no network, no account)
@@ -117,9 +120,9 @@ This fetches the real feed and runs the full pipeline on the live reviews. The m
 
 ## Deploy
 
-Three parts share one D1 database: the Worker, the ingest, and the watchdog. The Worker serves the page and the digest. GitHub Actions runs the ingest and the watchdog every 6 hours (ADR-12, ADR-13).
+Three parts share one D1 database: the Worker, the ingest, and the watchdog. The Worker serves the page and the digest. The Worker's cron starts the ingest and the watchdog every 6 hours through the GitHub API (ADR-18). The watchdog also has a GitHub schedule as a backstop (ADR-12, ADR-13).
 
-Status on 2026-12-09: the Worker is deployed, D1 is migrated, and the digest route answers. The ingest variables and secrets are set. Manual ingest runs write to D1 over REST (run 48221044791 classified 30 reviews, 0 failed). The first scheduled runs were due at 06:23 UTC (ingest) and 06:41 UTC (watchdog). As of 07:11 UTC neither had appeared. The newest review the feed served is dated 2026-12-07 16:58 UTC, and the last four manual runs found no new reviews. Each run summary now records `newestFeedUpdated`, so a stalled feed shows in the log.
+Status on 2026-12-09: the Worker is deployed, D1 is migrated, and the digest route answers. Worker version `3a4ef8a4` has two cron triggers, and `GITHUB_DISPATCH_TOKEN` was set the same day. The first cron-dispatched ingest is due at 12:23 UTC and is not verified yet. The ingest variables and secrets are set. Manual ingest runs write to D1 over REST (run 48221044791 classified 30 reviews, 0 failed). The first scheduled runs were due at 06:23 UTC (ingest) and 06:41 UTC (watchdog). As of 07:11 UTC neither had appeared. The newest review the feed served is dated 2026-12-07 16:58 UTC, and the last four manual runs found no new reviews. Each run summary now records `newestFeedUpdated`, so a stalled feed shows in the log.
 
 ### 1. Worker
 
@@ -131,7 +134,7 @@ npx -y wrangler@4.64.0 d1 migrations apply app-review-triage --remote
 uvx --from workers-py==1.17.10 pywrangler deploy
 ```
 
-The Worker holds no secrets and reads one setting, `APPS` in `wrangler.toml` (ADR-16). Its manual `POST /api/run` route and its two secrets were removed. Manual ingest is `gh workflow run ingest.yml`.
+The Worker reads one setting, `APPS` in `wrangler.toml`, and holds one secret, `GITHUB_DISPATCH_TOKEN` (ADR-16, ADR-18). Set the secret in your own terminal, so the token stays out of chat and shell history: `npx -y wrangler@4.64.0 secret put GITHUB_DISPATCH_TOKEN`. Its manual `POST /api/run` route and its two earlier secrets were removed. Manual ingest is `gh workflow run ingest.yml`.
 
 ### 2. Ingest on GitHub Actions
 
@@ -196,7 +199,7 @@ The watchdog fails with one of these messages. Each one points to a different ca
 
 | Log message | What it means | Next Action |
 |---|---|---|
-| `no successful ingest run within 14 hours for: <app>` | The schedule did not run, or every run failed | Read the latest run with `gh run view --log-failed`. If there are no scheduled runs at all, check `gh workflow list --all` for a disabled workflow |
+| `no successful ingest run within 14 hours for: <app>` | The Worker's cron did not dispatch, or every run failed | Read the Worker log for a dispatch error (it shows the HTTP status only). If the dispatch returned 401 or 403, rotate `GITHUB_DISPATCH_TOKEN`. Otherwise read the latest run with `gh run view --log-failed` |
 | `no review newer than 48 hours for: <app>` | The feed has gone quiet, or the app's reviews stopped | Run `scripts/smoke_rss.py` for the app. A quiet feed alone is not a bug |
 | `the latest successful run could not build a digest (model error) for: <app>` | Gemini failed on every attempt in the last run | Check the key and quota in AI Studio. The digest is rebuilt on the next run |
 | Exit code 2 (config error) | A required variable or secret is missing | Compare the names in the table above with the repository settings |
@@ -208,8 +211,9 @@ GitHub disables scheduled workflows on a public repo after 60 days with no repos
 ## Not verified yet
 
 - **Migrations.** `wrangler d1 migrations apply` is the documented Wrangler flow. Confirm the command and its `--remote` flag on the first deploy. The SQL itself runs on SQLite in the contract tests, which is a stand-in for D1.
-- **Cloudflare deploy.** The current version is `75cdc5d8`. It redirects a bare `/` to the first allowlisted app (version `6e2ed986` showed "app is not in the allowlist" there) and answers HEAD. Before that, version `42ee6c44` of the stripped Worker went live on 2026-12-09, and `df581409` replaced it with FastAPI 0.166.0. The page returns 200, the digest route returns 200 for the allowlisted app and 403 for others, and `POST /api/run` returns 404. The Worker holds no secrets. The tests for `entry.py` and `D1Store` use stubs and fakes, so they prove the wiring, not the live binding.
-- **Ingest on GitHub Actions.** Manual runs are verified: run 48221044791 wrote 30 classified reviews to D1 over REST (ADR-12). Not yet seen: a scheduled run, and whether Apple keeps answering GitHub runners (ADR-11). GitHub can delay or drop scheduled runs, and it disables schedules on a public repo after 60 days with no activity.
+- **Cloudflare deploy.** The current version is `75cdc5d8`. It redirects a bare `/` to the first allowlisted app (version `6e2ed986` showed "app is not in the allowlist" there) and answers HEAD. Before that, version `42ee6c44` of the stripped Worker went live on 2026-12-09, and `df581409` replaced it with FastAPI 0.166.0. The page returns 200, the digest route returns 200 for the allowlisted app and 403 for others, and `POST /api/run` returns 404. The Worker holds one secret, `GITHUB_DISPATCH_TOKEN`, set on 2026-12-09. The tests for `entry.py` and `D1Store` use stubs and fakes, so they prove the wiring, not the live binding.
+- **Ingest on GitHub Actions.** Manual runs are verified: run 48221044791 wrote 30 classified reviews to D1 over REST (ADR-12). Not yet seen: a run started by the Worker's cron (ADR-18), and whether Apple keeps answering GitHub runners (ADR-11). GitHub can delay or drop scheduled runs, and it disables schedules on a public repo after 60 days with no activity.
+- **Cron dispatch (ADR-18).** The first run from the Worker's cron is due at 12:23 UTC on 2026-12-09. Unverified: whether the token's Actions permission works, which only a dispatch proves, and the JSON line the Worker logs.
 - **Automatic deploy.** `deploy.yml` has not run. Unverified: pywrangler on an Actions runner, the scopes `CF_DEPLOY_TOKEN` needs, and whether a deploy keeps the Worker secrets.
 - **Failure alerts.** GitHub emails the repo owner about failed runs only if email notifications for Actions are on. Not checked from here.
 - **Pydantic on Pyodide.** Verified on the live Worker on 2026-12-09: FastAPI 0.166.0 and Pydantic load in the Python Workers runtime, and the page and digest routes answer 200 (version `df581409`). If a future FastAPI release breaks the import, roll the lock back and redeploy.

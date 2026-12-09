@@ -246,6 +246,8 @@ Queues option, which keeps the free plan.
 
 ## ADR-16: the Worker holds no secrets, the manual run goes, and CI checks the bundle
 
+> Partly superseded by ADR-18: the Worker now holds one secret, `GITHUB_DISPATCH_TOKEN`, and its cron starts the scheduled workflows.
+
 - **Decision (2026-12-09):**
   1. The Worker serves the page and the digest and nothing else. `POST /api/run`, `RUN_TOKEN`, the Worker's model
      providers, the `[ai]` binding, and `AI_MODEL` are removed. The Worker reads one setting, `APPS`.
@@ -308,6 +310,39 @@ Queues option, which keeps the free plan.
   - The FastAPI bump is proven on the Pyodide runtime only through the live routes above.
 - **Next Action:** read the create-interaction reference for the `Api-Revision` header and the `store` default. Keep or
   drop the header on that evidence. Check the 06:23 UTC ingest.
+
+## ADR-18: a Cloudflare Cron Trigger starts the scheduled workflows through workflow_dispatch
+
+- **Decision (2026-12-09):**
+  1. The Worker declares two cron triggers, `23 */6 * * *` and `41 */6 * * *`. Its `scheduled` handler maps each cron
+     to a workflow in `dispatch.py` (`ingest.yml`, `watchdog.yml`) and sends
+     `POST /repos/congtran18/app-review-triage/actions/workflows/{file}/dispatches` with `ref: main`.
+  2. The token is a fine-grained PAT limited to this one repository, with Actions: Read and write. It is stored as the
+     Worker secret `GITHUB_DISPATCH_TOKEN` and expires after 90 days.
+  3. GitHub 429 and 5xx responses and transport errors are retried twice, with 2 s and 4 s backoff. Any other refusal
+     fails at once. Error messages carry the HTTP status and never the token.
+  4. The GitHub `schedule` trigger stays on `watchdog.yml` as a backstop. It leaves `ingest.yml` once the Cloudflare
+     dispatch has run on schedule (see Verification).
+  5. A missing token raises when the cron fires, so the Worker log names the cause.
+- **Why:**
+  - The GitHub schedule did not fire at 06:23 or 06:41 UTC on 2026-12-09. GitHub documents scheduled runs as
+    best-effort, and a trigger outside GitHub does not depend on that.
+  - `workflow_dispatch` needs a token with Actions write permission. This is the one secret added to the Worker, and
+    ADR-16 had removed the last one.
+- **Trade-offs:**
+  - The Worker now holds a credential that can start runs on this repo. The scope is one repo and one permission, and
+    GitHub can revoke the token at any time.
+  - The PAT expires, and rotation is manual. Set a reminder for day 80, then run
+    `npx -y wrangler@4.64.0 secret put GITHUB_DISPATCH_TOKEN`.
+  - Dispatched runs use the default branch, the same as the schedule did.
+- **Verification:**
+  - Worker version `3a4ef8a4` lists both cron schedules. The secret was set on 2026-12-09.
+  - Pending: the first dispatched ingest at 12:23 UTC. Confirm `event = workflow_dispatch` in `gh run list` and the JSON
+    line the Worker logs from `scheduled`. A run can still fail at the feed (`FeedError`) while the dispatch succeeded.
+    Those are two separate checks.
+- **Next Action:** after the first dispatched run is confirmed, remove the `schedule:` block from `ingest.yml` and
+  record the run ID here. If the dispatch fails, read the Worker log (it shows the status only) and the token's scope
+  in GitHub.
 
 ## Open items that need a decision, not code
 
