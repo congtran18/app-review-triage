@@ -277,6 +277,34 @@ Queues option, which keeps the free plan.
   changed code. Check the Dependabot tab for a configuration error. Keep `AUTO_DEPLOY` off until one manual deploy
   has been read in full.
 
+## ADR-17: FastAPI 0.166, strict types, and the Gemini parser reads model output only
+
+- **Decision (2026-12-09):**
+  1. FastAPI moves from 0.165.2 to 0.166.0 in `uv.lock`. The live Worker was redeployed as `df581409`, and its routes
+     answer as before.
+  2. The allowlist exception uses FastAPI's documented decorator form, `@app.exception_handler`. The type ignore is
+     gone.
+  3. mypy runs in strict mode without a global `ignore_missing_imports`. Only `workers`, `js`, and `pyodide` are exempt,
+     by name, because they exist only inside the Workers runtime.
+  4. The Gemini adapter takes text from `model_output` steps only. It used to read the last step, whatever its type.
+     The Interactions reference says the answer sits in `steps[].content[].text` for `type: model_output` steps.
+- **Why:**
+  - The last-step rule breaks when the model's last step is not its answer. Filtering by type matches the contract.
+  - The global ignore hid type errors in our own code, so it could hide a real bug.
+- **Kept on purpose:**
+  - No `response_model`. The digest comes out of the pipeline already verified, and a Pydantic pass on every digest
+    request would add CPU on the Free plan. I have not measured that cost. OpenAPI is off, so the schema would not be
+    published either.
+  - No `Depends` for the store. The app is built once per isolate with its bindings, and a closure does the same job
+    with less code.
+  - An unknown app returns 403, not 422. An unknown app should look the same whether its id is well formed or not.
+- **Risks and trade-offs:**
+  - The `Api-Revision: 2026-05-20` header is not on the Interactions reference page read on 2026-12-09. Live runs worked
+    with it, so the adapter keeps it until the create-interaction reference confirms it.
+  - The FastAPI bump is proven on the Pyodide runtime only through the live routes above.
+- **Next Action:** read the create-interaction reference for the `Api-Revision` header and the `store` default. Keep or
+  drop the header on that evidence. Check the 06:23 UTC ingest.
+
 ## Open items that need a decision, not code
 
 | Item | Why it matters | Next Action |

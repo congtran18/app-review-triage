@@ -7,7 +7,7 @@ from review_triage.infra.llm import GEMINI_URL, ModelConfigError, gemini_complet
 
 MESSAGES = [{"role": "user", "content": "hi"}]
 SYSTEM_AND_USER = [{"role": "system", "content": "S"}, {"role": "user", "content": "U"}]
-OK_BODY = json.dumps({"steps": [{"content": [{"text": "ok"}]}]})
+OK_BODY = json.dumps({"steps": [{"type": "model_output", "content": [{"type": "text", "text": "ok"}]}]})
 
 
 class FakePost:
@@ -44,8 +44,14 @@ def test_gemini_sends_key_model_system_input_and_store_false():
     }
 
 
-def test_gemini_reads_the_last_step_and_joins_its_text_blocks():
-    payload = {"steps": [{"content": [{"text": "first"}]}, {"content": [{"text": "a"}, {"text": "b"}]}]}
+def test_gemini_joins_the_text_of_model_output_steps_and_ignores_other_steps():
+    payload = {
+        "steps": [
+            {"type": "thought", "content": [{"type": "text", "text": "private reasoning"}]},
+            {"type": "model_output", "content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]},
+            {"type": "function_call", "content": [{"type": "text", "text": "not the answer"}]},
+        ]
+    }
     post = FakePost((200, json.dumps(payload)))
     assert run(gemini_complete("k", "m", post)(SYSTEM_AND_USER, 1)) == "ab"
 

@@ -74,7 +74,11 @@ async def _post_with_retry(post: Post, sleep: Sleep, url: str, headers: dict[str
 
 
 def _interaction_text(payload: dict[str, Any]) -> str:
-    steps = payload.get("steps") or []
-    last = steps[-1] if steps else {}
-    blocks = last.get("content") or []
-    return "".join(block.get("text") or "" for block in blocks)
+    # The answer is in the model_output steps. Other step types (thoughts, tool calls) are not the review's answer,
+    # and the answer is not always the last step. Checked against the Interactions reference on 2026-12-09.
+    return "".join(
+        block.get("text") or ""
+        for step in payload.get("steps") or []
+        if step.get("type") == "model_output"
+        for block in step.get("content") or []
+    )

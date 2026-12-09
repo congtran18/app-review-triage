@@ -33,15 +33,14 @@ class AppNotAllowedError(Exception):
     """A request named an app that is not in the APPS allowlist."""
 
 
-async def _not_allowed(_request: Request, _exc: AppNotAllowedError) -> JSONResponse:
-    return JSONResponse({"error": "app is not in the allowlist"}, status_code=403)
-
-
 def create_app(settings: Settings, store_factory: Callable[[], Any]) -> FastAPI:
     app = FastAPI(title="App Review Triage", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(GuardMiddleware)
-    # Starlette types a handler as taking Exception. This one only ever receives AppNotAllowedError.
-    app.add_exception_handler(AppNotAllowedError, _not_allowed)  # type: ignore[arg-type]
+
+    @app.exception_handler(AppNotAllowedError)
+    async def _not_allowed(_request: Request, _exc: AppNotAllowedError) -> JSONResponse:
+        return JSONResponse({"error": "app is not in the allowlist"}, status_code=403)
+
     _register_routes(app, settings, store_factory)
     return app
 

@@ -55,7 +55,7 @@ def interactions_post(model):
             {"role": "user", "content": request["input"]},
         ]
         text = await model(messages, request["generation_config"]["max_output_tokens"])
-        return 200, json.dumps({"steps": [{"content": [{"type": "text", "text": text}]}]})
+        return 200, json.dumps({"steps": [{"type": "model_output", "content": [{"type": "text", "text": text}]}]})
 
     return post
 

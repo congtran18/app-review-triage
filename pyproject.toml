@@ -72,4 +72,9 @@ show_missing = true
 python_version = "3.12"
 files = ["src"]
 strict = true
+
+# Only the Workers runtime modules are missing stubs. They exist only inside Cloudflare's runtime, so they are
+# exempt by name. Every other import must be typed.
+[[tool.mypy.overrides]]
+module = ["workers", "workers.*", "js", "pyodide", "pyodide.*"]
 ignore_missing_imports = true
