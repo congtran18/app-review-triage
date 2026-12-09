@@ -108,6 +108,22 @@ Queues option, which keeps the free plan.
   text for 7 of 9 reviews. Cause not established: the output budget is 120 tokens, and a reasoning model may use it
   before writing text. Not tested with a larger budget.
 
+## ADR-11: Apple's RSS feed refuses requests from the Worker
+
+- **Finding (2026-12-09):** `GET https://itunes.apple.com/.../customerreviews/...` returns HTTP 403 for the deployed
+  Worker, with explicit `User-Agent` and `Accept` headers. The same URL works from a local machine (`smoke_rss.py`).
+  The 403 comes from Apple's side or from how the Worker's requests reach it. This is not confirmed, because the
+  Worker cannot be tested from another network.
+- **Effect:** `POST /api/run` returns 502 `review feed unavailable`. Scheduled runs fail the same way, and no reviews
+  are stored. The page and the digest route still work.
+- **Options:**
+  1. A small proxy outside Cloudflare (a VPS you control) fetches the feed and returns the JSON to the Worker. Cost:
+     the VPS, plus a secret shared between the two. Keeps the pipeline in the Worker.
+  2. Run the ingest step on a schedule from a machine that can reach the feed, and write rows to D1 through the
+     Cloudflare API. Cost: more code, and the pipeline splits in two.
+  3. Accept the limit and use the app only for manual runs from a machine that can reach the feed. Cost: no automation.
+- **Next Action:** choose an option. Option 1 is the smallest change if a VPS is already available.
+
 ## Open items that need a decision, not code
 
 | Item | Why it matters | Next Action |
