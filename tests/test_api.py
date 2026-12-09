@@ -12,6 +12,7 @@ from review_triage.api import GuardMiddleware, create_app
 from review_triage.app.apps import parse_apps
 from review_triage.infra.store import MemoryStore
 from review_triage.settings import Settings
+from review_triage.web.page import PAGE
 
 
 def _client(store_factory=MemoryStore, apps="389801252:us"):
@@ -95,6 +96,15 @@ def test_every_response_carries_the_security_headers():
 def test_the_digest_response_allows_a_short_shared_cache():
     res = _client().get("/api/digest", params={"app": "389801252", "country": "us"})
     assert res.headers["cache-control"] == "public, max-age=300"
+
+
+def test_the_page_keeps_one_hashed_script_and_style_and_no_html_sinks():
+    # The CSP hashes cover one <script> and one <style> block. Inline style attributes would need 'unsafe-hashes'
+    # or 'unsafe-inline', and innerHTML would put review text in the DOM as markup.
+    assert PAGE.count("<script>") == 1
+    assert PAGE.count("<style>") == 1
+    assert 'style="' not in PAGE
+    assert "innerHTML" not in PAGE
 
 
 def test_csp_hashes_match_the_inline_script_and_style_in_the_served_page():
