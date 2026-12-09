@@ -88,7 +88,8 @@ def _register_routes(app: FastAPI, settings: Settings, store_factory: Callable[[
         if not is_allowed(settings.apps, app_id, country):
             raise AppNotAllowedError(app_id)
 
-    @app.get("/")
+    # HEAD is listed because FastAPI's @app.get does not answer it, and monitors often send HEAD.
+    @app.api_route("/", methods=["GET", "HEAD"])
     async def index(app_id: Annotated[str, Query(alias="app")] = "") -> Response:
         # The page shows one app, named in the URL. A bare visit goes to the first allowlisted app instead of
         # showing the 403 that an empty app id would get.
@@ -97,7 +98,7 @@ def _register_routes(app: FastAPI, settings: Settings, store_factory: Callable[[
         first = settings.apps[0]
         return RedirectResponse(f"/?app={first.app_id}&country={first.country}", status_code=302)
 
-    @app.get("/api/digest")
+    @app.api_route("/api/digest", methods=["GET", "HEAD"])
     async def latest_digest(
         app_id: Annotated[str, Query(alias="app")] = "",
         country: Annotated[str, Query()] = "us",

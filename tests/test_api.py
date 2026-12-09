@@ -31,6 +31,13 @@ def test_a_bare_index_redirects_to_the_first_allowlisted_app():
     assert res.headers["location"] == "/?app=389801252&country=us"
 
 
+def test_head_gets_the_same_status_as_get_for_the_page_and_the_digest():
+    client = _client()
+    assert client.head("/", params={"app": "389801252"}).status_code == 200
+    assert client.head("/api/digest", params={"app": "389801252", "country": "us"}).status_code == 200
+    assert client.head("/api/digest", params={"app": "111111111", "country": "us"}).status_code == 403
+
+
 def test_a_bare_index_with_an_empty_allowlist_serves_the_page_without_redirect():
     res = _client(apps="").get("/", follow_redirects=False)
     assert res.status_code == 200
