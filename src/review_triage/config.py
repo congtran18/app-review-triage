@@ -22,3 +22,5 @@ class Limits:
 
 
 LIMITS = Limits()
+
+USER_AGENT = "app-review-triage/0.2"

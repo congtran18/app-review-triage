@@ -85,12 +85,25 @@ def test_worker_fetch_returns_status_and_text(entry, monkeypatch):
         async def text(self):
             return "payload"
 
-    async def js_fetch(url):
-        assert url == "https://itunes.apple.com/x"
+    seen: dict[str, Any] = {}
+
+    async def js_fetch(url, options):
+        seen["url"], seen["options"] = url, options
         return Response()
 
-    monkeypatch.setitem(sys.modules, "js", SimpleNamespace(fetch=js_fetch))
+    monkeypatch.setitem(
+        sys.modules, "js", SimpleNamespace(fetch=js_fetch, Object=SimpleNamespace(fromEntries=object()))
+    )
+    monkeypatch.setitem(sys.modules, "pyodide", types.ModuleType("pyodide"))
+    monkeypatch.setitem(
+        sys.modules,
+        "pyodide.ffi",
+        SimpleNamespace(to_js=lambda value, dict_converter=None: ("js", value, dict_converter)),
+    )
     assert run(entry.worker_fetch("https://itunes.apple.com/x")) == (201, "payload")
+    assert seen["url"] == "https://itunes.apple.com/x"
+    _, value, _ = seen["options"]
+    assert value["headers"]["User-Agent"] == "app-review-triage/0.2"
 
 
 def test_scheduled_run_visits_every_app_even_when_one_fails(entry, monkeypatch, caplog):

@@ -15,6 +15,7 @@ from workers import WorkerEntrypoint, asgi  # provided by the Python Workers run
 
 from review_triage.api import Settings, create_app
 from review_triage.app.pipeline import Deps, Target, run_pipeline
+from review_triage.config import USER_AGENT
 from review_triage.infra.llm import Complete, ModelConfigError, gemini_complete, workers_ai_complete
 from review_triage.infra.store import D1Store
 
@@ -86,9 +87,13 @@ def _app_for(env: Any) -> Any:
 
 async def worker_fetch(url: str) -> tuple[int, str]:
     # UNVERIFIED: the runtime fetch response API. The JavaScript fetch exposes .status and .text().
+    from js import Object  # noqa: PLC0415 - importable only inside the Workers runtime
     from js import fetch as js_fetch  # noqa: PLC0415 - importable only inside the Workers runtime
+    from pyodide.ffi import to_js  # noqa: PLC0415 - importable only inside the Workers runtime
 
-    response = await js_fetch(url)
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    options = to_js({"headers": headers}, dict_converter=Object.fromEntries)
+    response = await js_fetch(url, options)
     status: int = response.status
     body: str = await response.text()
     return status, body

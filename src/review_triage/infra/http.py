@@ -2,7 +2,7 @@
 
 import httpx
 
-USER_AGENT = "app-review-triage/0.2"
+from review_triage.config import USER_AGENT
 
 
 async def httpx_post(url: str, headers: dict[str, str], body: str) -> tuple[int, str]:

@@ -142,8 +142,10 @@ def _register_routes(
         deps = Deps(store=store_factory(), fetch=fetch, complete=complete)
         try:
             result = await run_pipeline(Target(app, country), deps, settings.limits)
-        except FeedError:
+        except FeedError as exc:
             # The upstream feed failed. That is a gateway problem, not a server bug, so say so.
+            # The message holds the page, status and app id only, never the response body.
+            _LOG.error("review feed unavailable: %s", exc)
             return JSONResponse({"error": "review feed unavailable"}, status_code=502)
         except ModelUnavailableError:
             return JSONResponse({"error": "model unavailable"}, status_code=503)
